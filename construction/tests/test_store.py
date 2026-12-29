@@ -77,6 +77,15 @@ class ProjectTests(unittest.TestCase):
         self.assertTrue(self.db.execute("SELECT 1 FROM project_materials WHERE project_id=? AND material_id=?",(self.a,self.other)).fetchone())
         self.assertFalse(self.db.execute("SELECT 1 FROM stocks WHERE location_id=? AND material_id=?",(self.a,self.other)).fetchone())
 
+    def test_manager_adds_new_material_category_and_reuses_it(self):
+        manager=self.new_user("warehouse_manager")
+        first=self.do("material.add",user=manager,project_id=self.a,name="Boru",unit="m",category=" Santexnika ")["id"]
+        second=self.do("material.add",user=manager,project_id=self.b,name="Klapan",unit="ədəd",category="Santexnika")["id"]
+        current=self.current(manager)
+        self.assertEqual({m["id"]:m["category"] for m in current["materials"] if m["id"] in (first,second)}, {first:"Santexnika",second:"Santexnika"})
+        self.assertEqual(store.balance(self.db,self.a,first),0)
+        self.assertEqual(store.balance(self.db,self.b,second),0)
+
     def test_readiness_checks_project_not_other_project(self):
         self.receipt(100,pid=self.b)
         self.receipt(30,pid=self.a)

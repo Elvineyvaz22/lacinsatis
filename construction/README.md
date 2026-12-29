@@ -26,7 +26,9 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
   faktiki stokda olmaq demək deyil; kataloq idxalı qalıq və mədaxil yaratmır.
 - Əl ilə əlavə edərkən material adı və ölçü vahidi vacibdir, kod boş olduqda
   avtomatik yaradılır. Eyni kod müxtəlif layihələrdə fərqli qalıqla istifadə
-  olunur. Kateqoriya və minimum hədd kataloqda ümumidir.
+  olunur. Kateqoriya və minimum hədd kataloqda ümumidir. “Material əlavə et”
+  pəncərəsində mövcud kateqoriyanı seçmək və ya “Yeni kateqoriya” ilə yeni ad
+  yazmaq olar. Yeni kateqoriya material saxlanıldıqdan sonra seçimdə görünür.
 - Excel/CSV: material adı və ölçü vahidi vacibdir; kod, kateqoriya və minimum
   hədd seçimlidir. İngiliscə `code,name,category,unit,minimum` və ya Azərbaycan
   dilində `Kod,Material adı,Kateqoriya,Ölçü vahidi,Minimum hədd` başlıqları qəbul edilir.

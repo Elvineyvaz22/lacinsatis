@@ -526,11 +526,37 @@ function receiveBatchForm(batch){
       return perform("purchase.receive_batch",{batch_id:batch,lines,reference:v.reference,note:v.note});
     },"Qəbulu təsdiqlə");
 }
+function materialCategories(){
+  return [...new Set(state.materials.map(m=>m.category).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"az"));
+}
+function materialCategoryFields(){
+  return '<div class="material-category-picker"><div class="material-category-select"><label class="field">Kateqoriya<select name="category" data-material-category><option value="">Kateqoriyasız</option>'+materialCategories().map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join("")+'</select></label><button type="button" class="btn outline" data-category-toggle aria-expanded="false" aria-controls="new-category-field">'+icon("plus")+'Yeni kateqoriya</button></div><div id="new-category-field" hidden><label class="field">Yeni kateqoriyanın adı<input type="text" name="new_category" placeholder="Məsələn, Santexnika" maxlength="80" autocomplete="off" required disabled></label></div></div>';
+}
+function materialCategoryValue(values){
+  if(values.new_category===undefined)return values.category||"";
+  const name=values.new_category.trim();
+  if(!name||name.length>80)throw new Error("Yeni kateqoriyanın adını daxil edin (maksimum 80 simvol).");
+  const key=v=>v.trim().toLocaleLowerCase("az");
+  return materialCategories().find(c=>key(c)===key(name))||name;
+}
+function toggleMaterialCategory(target){
+  const area=content.querySelector("#new-category-field"),select=content.querySelector("[data-material-category]"),input=area.querySelector("input");
+  const adding=area.hidden;
+  area.hidden=!adding;input.disabled=!adding;select.disabled=adding;
+  target.setAttribute("aria-expanded",String(adding));
+  target.innerHTML=adding?"Mövcud kateqoriya seç":icon("plus")+"Yeni kateqoriya";
+  if(adding)input.focus();else select.focus();
+}
 function materialForm(existing=false) {
   if(!ensureProjects())return;
-  const fields=existing?select("Material","material_id",matOptions()):field("Material adı","name")+field("Kod / SKU (avtomatik yaradıla bilər)","code","text","",false)+field("Kateqoriya","category","text","",false)+field("Ölçü vahidi","unit","text","ədəd")+field("Minimum hədd","minimum","number","0",true,'min="0" step="0.001"');
+  const fields=existing?select("Material","material_id",matOptions()):field("Material adı","name")+field("Kod / SKU (avtomatik yaradıla bilər)","code","text","",false)+materialCategoryFields()+field("Ölçü vahidi","unit","text","ədəd")+field("Minimum hədd","minimum","number","0",true,'min="0" step="0.001"');
   openModal(existing?"Mövcud materialı layihəyə əlavə et":"Material əlavə et",select("Layihə","project_id",projectOptions(),true,selectedProject())+fields,async values=>{
-    const result=await perform(existing?"material.assign":"material.add",values);
+    let payload=values;
+    if(!existing){
+      const {new_category,...fields}=values;
+      payload={...fields,category:materialCategoryValue(values)};
+    }
+    const result=await perform(existing?"material.assign":"material.add",payload);
     stockLocation=result.project_id;section="materials";return result;
   });
 }
@@ -714,6 +740,8 @@ content.addEventListener("keydown",e=>{
   if(e.key==="Enter"&&e.target.matches("[data-request-search]"))e.preventDefault();
 });
 content.addEventListener("click",e=>{
+  const categoryToggle=e.target.closest("button[data-category-toggle]");
+  if(categoryToggle){toggleMaterialCategory(categoryToggle);return;}
   const target=e.target.closest("button[data-request-page],button[data-request-view]");
   if(!target||!content.querySelector("#request-picker"))return;
   if(target.dataset.requestView){requestDraft.selectedOnly=target.dataset.requestView==="selected";requestDraft.page=0;}
