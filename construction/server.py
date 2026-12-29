@@ -60,14 +60,17 @@ def import_rows(filename,data):
         "material":"name", "malın adı":"name", "malin adi":"name", "məhsul adı":"name", "mehsul adi":"name",
         "ad":"name", "kateqoriya":"category", "ölçü vahidi":"unit", "olcu vahidi":"unit", "vahid":"unit",
         "minimum qalıq":"minimum", "minimum qaliq":"minimum", "minimum hədd":"minimum",
+        "minimum qalıq həddi":"minimum", "minimum qaliq heddi":"minimum",
+        "planlaşdırılan miqdar":"planned_quantity", "planlasdirilan miqdar":"planned_quantity",
+        "plan miqdarı":"planned_quantity", "plan miqdari":"planned_quantity",
         "ilkin qalıq":"stock", "ilkin qaliq":"stock", "miqdar":"stock",
     }
     keys=[aliases.get(key(x),key(x)) for x in records[0]]
     while keys and not keys[-1]:
         keys.pop()
-    expected={"code","name","category","unit","minimum","stock"}
+    expected={"code","name","category","unit","minimum","planned_quantity","stock"}
     if not {"name","unit"}.issubset(keys) or len(keys)!=len(set(keys)) or not set(keys).issubset(expected):
-        raise store.DomainError("Material adı və ölçü vahidi vacibdir. Kod, kateqoriya və minimum hədd seçimlidir.")
+        raise store.DomainError("Material adı və ölçü vahidi vacibdir. Kod, kateqoriya, planlaşdırılan miqdar və minimum qalıq həddi seçimlidir.")
     rows=[]
     for i,row in enumerate(records[1:],start=2):
         if not any(x is not None and str(x).strip() for x in row):
@@ -77,7 +80,7 @@ def import_rows(filename,data):
         record={}
         for idx,k in enumerate(keys):
             v=row[idx] if idx<len(row) else None
-            record[k]=(v if v not in ("",None) else 0) if k in {"minimum","stock"} else (str(v).strip() if v is not None else "")
+            record[k]=(v if v not in ("",None) else 0) if k in {"minimum","stock"} else ((v if v not in ("",None) else None) if k=="planned_quantity" else (str(v).strip() if v is not None else ""))
         rows.append(record)
     return rows
 

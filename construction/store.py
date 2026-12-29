@@ -129,7 +129,8 @@ CREATE TABLE IF NOT EXISTS materials (
 CREATE TABLE IF NOT EXISTS project_materials (
     project_id INTEGER NOT NULL REFERENCES locations(id),
     material_id INTEGER NOT NULL REFERENCES materials(id),
-    created_at TEXT NOT NULL, PRIMARY KEY(project_id,material_id)
+    created_at TEXT NOT NULL, planned_quantity INTEGER CHECK(planned_quantity>=0),
+    PRIMARY KEY(project_id,material_id)
 );
 CREATE TABLE IF NOT EXISTS stocks (
     location_id INTEGER NOT NULL REFERENCES locations(id),
@@ -269,6 +270,9 @@ def init_db(db):
                 db.execute(f"ALTER TABLE purchase_orders ADD COLUMN {column} {spec}")
         db.execute("CREATE INDEX IF NOT EXISTS purchases_request_line ON purchase_orders(request_line_id)")
         db.execute("UPDATE requests SET status='approved' WHERE status='pending'")
+        # A missing project plan is unknown, not zero and not physical stock.
+        if "planned_quantity" not in {r["name"] for r in db.execute("PRAGMA table_info(project_materials)")}:
+            db.execute("ALTER TABLE project_materials ADD COLUMN planned_quantity INTEGER CHECK(planned_quantity>=0)")
         # Preserve old catalog membership without creating or changing physical stock.
         db.execute("""INSERT OR IGNORE INTO project_materials(project_id,material_id,created_at)
             SELECT s.location_id,s.material_id,? FROM stocks s JOIN locations l ON l.id=s.location_id
@@ -386,6 +390,10 @@ def update_request_status(db,request_id):
 def audit(db,user,action,target):
     db.execute("INSERT INTO audit(actor_id,action,target,created_at) VALUES(?,?,?,?)",(user["id"],action,str(target),now()))
 
+def planned_qty(value):
+    # Blank means the project plan has not yet been specified.
+    return None if value in (None,"") else qty(value,True)
+
 def register_material(db,pid,mid):
     db.execute("INSERT OR IGNORE INTO project_materials(project_id,material_id,created_at) VALUES(?,?,?)",(pid,mid,now()))
 
@@ -421,7 +429,9 @@ def assign_material(db,user,pid,row,mid=None):
         raise DomainError("Material bu layihənin kataloqunda artıq mövcuddur.",409)
     if qty(row.get("stock",0),True):
         raise DomainError("Kataloq qalıq yaratmır. Faktiki gələn materialı göndəriş üzrə qəbul edin.")
-    register_material(db,pid,mid)
+    plan=planned_qty(row.get("planned_quantity"))
+    db.execute("INSERT INTO project_materials(project_id,material_id,created_at,planned_quantity) VALUES(?,?,?,?)",
+        (pid,mid,now(),plan))
     return mid
 
 def material_import(db,user,rows,project_id):
@@ -535,6 +545,18 @@ def execute(db,user, body):
         number=assign_material(db,user,pid,body,mid)
         audit(db,user,action,f"{pid}:{number}")
         return {"id":number,"project_id":pid}
+    if action=="material.plan":
+        require(user,OPERATORS)
+        pid=project(db,body.get("project_id"))["id"]
+        mid=exists(db,"materials",body.get("material_id"))["id"]
+        if "planned_quantity" not in body:
+            raise DomainError("Planlaşdırılan miqdarı daxil edin.")
+        plan=planned_qty(body["planned_quantity"])
+        result=db.execute("UPDATE project_materials SET planned_quantity=? WHERE project_id=? AND material_id=?",(plan,pid,mid))
+        if not result.rowcount:
+            raise DomainError("Material həmin layihənin kataloqunda yoxdur.",404)
+        audit(db,user,action,f"{pid}:{mid}:{plan}")
+        return {}
     if action=="material.minimum":
         require(user,{"admin","warehouse_manager"})
         number=exists(db,"materials",body.get("material_id"))["id"]
@@ -891,6 +913,43 @@ def atomic(db, callback):
         db.rollback()
         raise
 
+def project_material_progress(db,pid=None,scoped=False):
+    # Departures in the current workflow are not arrivals; only actual receipts
+    # increase the destination's received total. Old immediate transfers had no
+    # shipment id and credited stock directly. Contractor returns are not a new
+    # delivery from outside the project.
+    data=[dict(r) for r in db.execute("""
+        WITH arrivals AS (
+          SELECT destination_id AS project_id,material_id,SUM(quantity) AS amount
+          FROM movements
+          WHERE destination_id IS NOT NULL AND contractor_issue_id IS NULL
+            AND (kind='receipt' OR (kind IN ('transfer','dispatch') AND shipment_id IS NULL))
+          GROUP BY destination_id,material_id
+        ), used AS (
+          SELECT source_id AS project_id,material_id,SUM(quantity) AS amount
+          FROM movements WHERE kind='consumption' AND contractor_issue_id IS NULL
+          GROUP BY source_id,material_id
+        ), issued AS (
+          SELECT i.project_id,l.material_id,SUM(l.quantity-l.returned) AS amount
+          FROM contractor_issue_lines l JOIN contractor_issues i ON i.id=l.issue_id
+          GROUP BY i.project_id,l.material_id
+        )
+        SELECT pm.*,COALESCE(a.amount,0) AS received_quantity,
+          COALESCE(u.amount,0) AS used_quantity,COALESCE(i.amount,0) AS contractor_quantity,
+          COALESCE(s.quantity,0) AS stock_quantity
+        FROM project_materials pm
+        LEFT JOIN arrivals a ON a.project_id=pm.project_id AND a.material_id=pm.material_id
+        LEFT JOIN used u ON u.project_id=pm.project_id AND u.material_id=pm.material_id
+        LEFT JOIN issued i ON i.project_id=pm.project_id AND i.material_id=pm.material_id
+        LEFT JOIN stocks s ON s.location_id=pm.project_id AND s.material_id=pm.material_id
+        """+(" WHERE pm.project_id=?" if scoped else ""),(pid,) if scoped else ())]
+    for item in data:
+        plan=item["planned_quantity"]
+        # Net handover is allocated to the project, not confirmed consumption.
+        item["to_bring"]=None if plan is None else max(0,plan-item["used_quantity"]-item["contractor_quantity"]-item["stock_quantity"])
+        item["remaining_use"]=None if plan is None else max(0,plan-item["used_quantity"])
+    return data
+
 def state(db,user):
     def rows(sql,args=()):
         return [dict(r) for r in db.execute(sql,args)]
@@ -992,7 +1051,7 @@ def state(db,user):
         LEFT JOIN orders o ON o.material_id=d.material_id AND o.project_id=d.project_id
         LEFT JOIN inbound i ON i.material_id=d.material_id AND i.project_id=d.project_id
         WHERE d.required>COALESCE(s.quantity,0) ORDER BY p.name,m.name""")
-    memberships=rows("SELECT * FROM project_materials WHERE project_id=?",(pid,)) if scoped else rows("SELECT * FROM project_materials")
+    memberships=project_material_progress(db,pid,scoped)
     contractors=[]
     contractor_issues=[]
     if user["role"] in OPERATORS or user["role"]=="director":

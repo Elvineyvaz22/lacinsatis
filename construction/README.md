@@ -29,9 +29,20 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
   olunur. Kateqoriya və minimum hədd kataloqda ümumidir. “Material əlavə et”
   pəncərəsində mövcud kateqoriyanı seçmək və ya “Yeni kateqoriya” ilə yeni ad
   yazmaq olar. Yeni kateqoriya material saxlanıldıqdan sonra seçimdə görünür.
-- Excel/CSV: material adı və ölçü vahidi vacibdir; kod, kateqoriya və minimum
-  hədd seçimlidir. İngiliscə `code,name,category,unit,minimum` və ya Azərbaycan
-  dilində `Kod,Material adı,Kateqoriya,Ölçü vahidi,Minimum hədd` başlıqları qəbul edilir.
+- Planlaşdırılan miqdar hər layihə-material üçün ayrıca, seçimli göstəricidir.
+  “Plan” düyməsi ilə sonradan dəyişdirilə bilər. Minimum qalıq həddi əvvəlki
+  kimi ümumi aşağı-qalıq xəbərdarlığıdır; plan faktiki stok və tələbnamə yaratmır.
+  Kataloqda faktiki daxil olan, birbaşa istifadə olunan, podratçıya xalis təhvil,
+  faktiki qalıq, gətirilməli və istifadəsi qalan miqdar göstərilir.
+  Gətirilməli = maksimum(0, plan − istifadə − xalis podratçı təhvili − faktiki qalıq);
+  istifadəsi qalan = maksimum(0, plan − birbaşa istifadə). Yolda olan miqdar
+  yalnız faktiki qəbulda qalıq sayılır; podratçıya təhvil faktiki sərfiyyat deyil.
+  Köhnə materialların planı təyin edilməyib; mövcud qalıqlar dəyişmir.
+- Excel/CSV: material adı və ölçü vahidi vacibdir; kod, kateqoriya, planlaşdırılan
+  miqdar və minimum qalıq həddi seçimlidir. İngiliscə
+  `code,name,category,unit,planned_quantity,minimum` və ya Azərbaycan dilində
+  `Kod,Material adı,Kateqoriya,Ölçü vahidi,Planlaşdırılan miqdar,Minimum qalıq həddi`
+  başlıqları qəbul edilir.
   Sütun sırası sərbəstdir. Köhnə `stock` sütununda müsbət miqdar qəbul edilmir;
   faktiki mədaxil başqa əməliyyatdır. Eyni layihədə təkrar material bütün
   idxalı dayandırır. Maksimum 2000 material və 5 MB fayl.

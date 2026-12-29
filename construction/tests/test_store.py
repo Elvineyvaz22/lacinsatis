@@ -86,6 +86,74 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(store.balance(self.db,self.a,first),0)
         self.assertEqual(store.balance(self.db,self.b,second),0)
 
+    def test_project_material_plan_and_actual_progress(self):
+        manager=self.new_user("warehouse_manager")
+        buyer=self.new_user("procurement")
+        mid=self.do("material.add",user=manager,project_id=self.a,name="Plan kabel",unit="m",category="Elektrik",planned_quantity=5000,minimum=100)["id"]
+        self.do("material.assign",user=manager,project_id=self.b,material_id=mid,planned_quantity=7000)
+        def progress(pid=self.a):
+            return next(x for x in self.current(manager)["project_materials"] if x["project_id"]==pid and x["material_id"]==mid)
+        self.assertEqual(progress()["planned_quantity"],5000000)
+        self.assertEqual(progress(self.b)["planned_quantity"],7000000)
+        self.assertEqual(progress()["to_bring"],5000000)
+        self.assertEqual(progress()["stock_quantity"],0)
+        self.assertEqual(self.current()["requests"],[])
+        self.receipt(300,mid=mid)
+        with self.assertRaises(store.DomainError):
+            self.do("consumption",user=manager,source_id=self.a,material_id=mid,quantity=1000)
+        self.receipt(2700,mid=mid)
+        self.do("consumption",user=manager,source_id=self.a,material_id=mid,quantity=1000)
+        p=progress()
+        self.assertEqual((p["planned_quantity"],p["received_quantity"],p["used_quantity"],p["stock_quantity"],p["to_bring"],p["remaining_use"]),
+                         (5000000,3000000,1000000,2000000,2000000,4000000))
+        self.assertEqual(progress(self.b)["received_quantity"],0)
+        sid=self.do("transfer",user=manager,source_id=self.a,destination_id=self.b,material_id=mid,quantity=100)["shipment_id"]
+        self.assertEqual(progress()["to_bring"],2100000)
+        self.assertEqual(progress(self.b)["received_quantity"],0)
+        self.accept(sid,50,user=manager)
+        self.assertEqual(progress(self.b)["received_quantity"],50000)
+        self.assertEqual(progress(self.b)["to_bring"],6950000)
+        cid=self.do("contractor.add",user=manager,name="Plan contractor")["id"]
+        iid=self.do("contractor.issue",user=manager,project_id=self.a,contractor_id=cid,receiver="Receiver",lines=[{"material_id":mid,"quantity":500}])["id"]
+        p=progress()
+        self.assertEqual((p["used_quantity"],p["contractor_quantity"],p["stock_quantity"],p["to_bring"]),(1000000,500000,1400000,2100000))
+        lid=self.db.execute("SELECT id FROM contractor_issue_lines WHERE issue_id=?",(iid,)).fetchone()[0]
+        self.do("contractor.return",user=manager,issue_id=iid,lines=[{"line_id":lid,"quantity":200}])
+        p=progress()
+        self.assertEqual((p["received_quantity"],p["used_quantity"],p["contractor_quantity"],p["stock_quantity"],p["to_bring"],p["remaining_use"]),(3000000,1000000,300000,1600000,2100000,4000000))
+        self.do("material.plan",user=manager,project_id=self.a,material_id=mid,planned_quantity="6000")
+        self.assertEqual(progress()["to_bring"],3100000)
+        self.assertEqual(progress(self.b)["planned_quantity"],7000000)
+        self.assertEqual(store.exists(self.db,"materials",mid)["minimum"],100000)
+        with self.assertRaises(store.DomainError):
+            self.do("material.plan",user=buyer,project_id=self.a,material_id=mid,planned_quantity=9)
+        with self.assertRaises(store.DomainError):
+            self.do("material.plan",user=manager,project_id=self.a,material_id=mid,planned_quantity=-1)
+        with self.assertRaises(store.DomainError):
+            self.do("material.plan",user=manager,project_id=self.a,material_id=self.other,planned_quantity=500)
+        self.do("material.plan",user=manager,project_id=self.a,material_id=mid,planned_quantity="")
+        self.assertIsNone(progress()["planned_quantity"])
+        self.assertIsNone(progress()["to_bring"])
+        self.assertEqual(progress()["stock_quantity"],1600000)
+
+    def test_planned_quantity_import_and_existing_catalog_migration(self):
+        self.receipt(20)
+        self.db.execute("ALTER TABLE project_materials DROP COLUMN planned_quantity")
+        store.init_db(self.db)
+        store.init_db(self.db)
+        p=next(x for x in self.current()["project_materials"] if x["project_id"]==self.a and x["material_id"]==self.m)
+        self.assertIsNone(p["planned_quantity"])
+        self.assertIsNone(p["remaining_use"])
+        self.assertEqual(p["stock_quantity"],20000)
+        self.assertEqual(p["received_quantity"],20000)
+        data="Kod,Material adı,Ölçü vahidi,Planlaşdırılan miqdar,Minimum qalıq həddi\nNEW-PLAN,Boru,m,5000,200\nUNKNOWN,Armatur,kg,,0\n".encode()
+        store.atomic(self.db,lambda:store.material_import(self.db,self.admin,import_rows("plan.csv",data),self.a))
+        for code,expected in [("NEW-PLAN",5000000),("UNKNOWN",None)]:
+            mid=self.db.execute("SELECT id FROM materials WHERE code=?",(code,)).fetchone()[0]
+            member=next(x for x in self.current()["project_materials"] if x["project_id"]==self.a and x["material_id"]==mid)
+            self.assertEqual(member["planned_quantity"],expected)
+            self.assertEqual(member["stock_quantity"],0)
+
     def test_readiness_checks_project_not_other_project(self):
         self.receipt(100,pid=self.b)
         self.receipt(30,pid=self.a)

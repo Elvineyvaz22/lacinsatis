@@ -51,3 +51,24 @@ dialog:has(.request-picker){width:min(1040px,calc(100% - 26px))}
 .material-category-select{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}
 .material-category-select select:disabled{opacity:.6;background:#f0f3f6}
 @media(max-width:440px){.material-category-select{grid-template-columns:1fr;gap:6px}.material-category-select .btn{justify-self:start}}
+
+.catalog-progress-table th,.catalog-progress-table td{padding:12px 10px}
+.catalog-progress-table th{white-space:normal;line-height:1.35;min-width:78px}
+.catalog-progress-table td:first-child{min-width:150px;white-space:normal;overflow-wrap:anywhere}
+.catalog-progress-table td:nth-child(4){min-width:130px}
+.catalog-edit-actions{display:flex;gap:5px}
+.plan-value{color:#142131}
+.plan-track{height:8px;width:112px;margin:6px auto 2px;background:#e7edf2;border-radius:20px;display:block;overflow:hidden}
+.plan-segment.used{fill:#098963}
+.plan-segment.issued{fill:#4289c7}
+.plan-segment.stock{fill:#e6ad3e}
+.plan-segment.missing{fill:#df6670}
+.plan-legend .used{background:#098963}
+.plan-legend .issued{background:#4289c7}
+.plan-legend .stock{background:#e6ad3e}
+.plan-legend .missing{background:#df6670}
+.plan-stock-value{color:#08763f}
+.catalog-progress-foot{display:grid;gap:10px}
+.plan-legend{display:flex;flex-wrap:wrap;gap:9px 19px;color:var(--muted);font-size:12px}
+.plan-legend span{display:flex;align-items:center;gap:6px}
+.plan-legend i{width:10px;height:10px;border-radius:50%;display:inline-block}
