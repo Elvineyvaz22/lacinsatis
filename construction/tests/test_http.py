@@ -52,9 +52,12 @@ class HttpTests(unittest.TestCase):
                 s=call("/api/state")
                 self.assertEqual([p["kind"] for p in s["locations"]],["project","project"])
                 call("/api/action",{"action":"material.add","code":"NONE","name":"No project","unit":"m"},csrf,expect=400)
-                mid=action("material.add",project_id=pid,code="ELE-KAB",name="Cable",category="Electric",unit="m",minimum=10,stock=30)["id"]
-                data=base64.b64encode(b"code,name,category,unit,minimum,stock\nELE-KAB,Cable,Electric,m,10,50\n").decode()
+                mid=action("material.add",project_id=pid,code="ELE-KAB",name="Cable",category="Electric",unit="m",minimum=10)["id"]
+                data=base64.b64encode(b"code,name,category,unit,minimum\nELE-KAB,Cable,Electric,m,10\n").decode()
                 call("/api/import",{"filename":"materials.csv","data":data,"project_id":bpid},csrf)
+                self.assertEqual(call("/api/state")["stocks"],[])
+                action("receipt",project_id=pid,material_id=mid,quantity=30,reference="TEST")
+                action("receipt",project_id=bpid,material_id=mid,quantity=50,reference="TEST")
                 rid=action("request.add",project_id=pid,lines=[{"material_id":mid,"quantity":80}])["id"]
                 s=call("/api/state")
                 self.assertEqual(s["requests"][0]["mode"],"project")
@@ -81,6 +84,13 @@ class HttpTests(unittest.TestCase):
                 self.assertEqual(s["requests"][0]["lines"][0]["ready"],80000)
                 action("request.complete",request_id=rid)
                 self.assertEqual(call("/api/state")["requests"][0]["status"],"completed")
+                cid=action("contractor.add",name="Test contractor")["id"]
+                iid=action("contractor.issue",project_id=pid,contractor_id=cid,request_id=rid,lines=[{"material_id":mid,"quantity":20}])["id"]
+                s=call("/api/state")
+                self.assertEqual(next(x["quantity"] for x in s["stocks"] if x["location_id"]==pid and x["material_id"]==mid),60000)
+                lid=s["contractor_issues"][0]["lines"][0]["id"]
+                action("contractor.return",issue_id=iid,lines=[{"line_id":lid,"quantity":5}])
+                self.assertEqual(call("/api/state")["contractor_issues"][0]["lines"][0]["returned"],5000)
                 call("/api/logout",{},csrf)
                 call("/api/state",expect=401)
             finally:

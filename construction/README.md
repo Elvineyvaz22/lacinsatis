@@ -21,38 +21,48 @@ müntəzəm SQLite backup (SQLite backup API), giriş idarəetməsi və təhlük
 yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
 
 ## Əməliyyat axını
-- Əvvəl layihə yaradılır. Materialın əl ilə əlavə edilməsi, mövcud materialın
-  başqa layihəyə əlavə edilməsi, Excel/CSV idxalı və mədaxil üçün layihə seçilməlidir.
-- Kataloq kodu ümumi identifikatordur; eyni kod müxtəlif layihələrdə fərqli qalıqla
-  istifadə oluna bilər. Mövcud kodun adı və ölçü vahidi dəyişdirilmədən təkrar
-  istifadə olunur. Material kateqoriyası və minimum həddi kataloqda ümumidir.
-- Excel və CSV idxalı: ilk sətir `code,name,category,unit,minimum,stock`.
-  Alternativ başlıqlar: Kod, Material adı, Kateqoriya, Ölçü vahidi, Minimum qalıq, İlkin qalıq.
-  Sonuncu (stock) seçimlidir; boş olduqda ilkin qalıq 0-dır. Göstərilən ilkin
-  qalıq seçilmiş layihəyə mədaxil kimi yazılır. Eyni layihədə təkrar kodlar
-  idxalı dayandırır, heç bir sətir qismən yazılmır.
-- Anbar müdiri layihə üzrə tələbnamə yaradır. Hər sətir həmin layihənin faktiki
-  qalığı ilə yoxlanır; açıq tələbnamələr üzrə stok əvvəl yaranan tələbnamədən
+- Əvvəl layihə yaradılır. Material kataloqunda layihədə istifadə edilə biləcək
+  materiallar əl ilə və ya Excel/CSV faylı ilə qeyd edilir. Kataloqda olmaq
+  faktiki stokda olmaq demək deyil; kataloq idxalı qalıq və mədaxil yaratmır.
+- Əl ilə əlavə edərkən material adı və ölçü vahidi vacibdir, kod boş olduqda
+  avtomatik yaradılır. Eyni kod müxtəlif layihələrdə fərqli qalıqla istifadə
+  olunur. Kateqoriya və minimum hədd kataloqda ümumidir.
+- Excel/CSV: material adı və ölçü vahidi vacibdir; kod, kateqoriya və minimum
+  hədd seçimlidir. İngiliscə `code,name,category,unit,minimum` və ya Azərbaycan
+  dilində `Kod,Material adı,Kateqoriya,Ölçü vahidi,Minimum hədd` başlıqları qəbul edilir.
+  Sütun sırası sərbəstdir. Köhnə `stock` sütununda müsbət miqdar qəbul edilmir;
+  faktiki mədaxil başqa əməliyyatdır. Eyni layihədə təkrar material bütün
+  idxalı dayandırır. Maksimum 2000 material və 5 MB fayl.
+- Anbar müdiri layihə üzrə kataloqdan tələbnamə yaradır. Podratçı bu mərhələdə
+  seçilmir. Açıq tələbnamələr üzrə faktiki stok əvvəl yaranan tələbdən
   başlayaraq bölünür, eyni stok iki açıq tələbə hesablanmır.
 - Təchizatçı hər layihə üzrə avtomatik çatışmazlığı görür. Həmin layihəyə
   yolda olan transfer və açıq satınalma sifarişləri yeni alınmalı miqdarı azaldır,
   amma faktiki qalıq yalnız qəbul zamanı artır.
-- Satınalma sifarişi bir layihəyə bağlıdır; anbar müdiri faktiki gələn materialı
+- Satınalma sifarişi bir layihəyə bağlıdır. Anbar müdiri faktiki gələn materialı
   həmin layihəyə mədaxil edir. Başqa layihədə olan stok avtomatik sayılmır.
 - Layihələrarası transfer: mənbə qalığı göndəriş zamanı azalır, təyinat qalığı
   yalnız faktiki qəbulda artır. Tam/qismən qəbul, fərq qeydi və yolda qalıq saxlanılır.
-- Tələbnaməni bütün materiallar kifayət etdikdə tamamlamaq olar. Bu, materialın
-  hazır olmasının təsdiqidir; faktiki sərfiyyat ayrıca “İstifadə” əməliyyatı ilə
-  qeyd edilir. Tamamlanmış tələbnamə yeni çatışmazlığa daxil deyil.
-- Hər hərəkətdə vaxt, məsul şəxs, mənbə, təyinat, miqdar və sənəd qeydi saxlanır.
-- Material, layihə qalıqları və hərəkətləri üzrə CSV hesabatları.
+- Material layihəyə gəldikdən sonra Anbar müdiri podratçı şirkəti seçərək
+  materialları təhvil verir. Şirkət, layihə, material, miqdar, təhvil alan şəxs,
+  sənəd, tarix və təhvil verən saxlanılır. Təhvil faktiki layihə qalığını azaldır;
+  kataloqda mövcud, amma stokda olmayan material verilə bilməz.
+- Podratçıya təhvil istəyən zaman tələbnaməyə bağlana bilər. Bağlı təhvilin
+  xalis miqdarı artıq təmin edilmiş tələb kimi hesablanır. Podratçının qaytardığı
+  faktiki miqdar ilkin layihəyə mədaxil olunur. Podratçı hesabı və onun öz
+  sərfiyyatının ayrıca izlənməsi nəzərdə tutulmur; xalis verilən miqdar görünür.
+- Tələbnaməni lazım olan materiallar layihədə mövcud və ya bağlı podratçıya
+  təhvil veriləndə tamamlamaq olar. Tamamlanmış tələbnamə yeni çatışmazlıq
+  hesabına daxil deyil. Sahədə birbaşa sərfiyyat “İstifadə” ilə qeyd edilir.
+- Layihə qalıqları, material hərəkətləri və podratçı təhvilləri üzrə CSV hesabatları.
 
 ## Rollar
 Yeni hesablar üçün yalnız üç rol mövcuddur:
 - Super Admin: bütün əməliyyatlar, layihələr, istifadəçilər və rol dəyişiklikləri.
 - Anbar müdiri: material kataloqu və idxal, layihə yaratma, hər layihə üzrə
   tələbnamə, mədaxil, tamamlanma, transfer, sahədə faktiki qəbul və fərq qeydi,
-  layihədə material istifadəsi, anbar və hesabatlar. İstifadəçi idarə etmir.
+  podratçı şirkətləri, material təhvili/qaytarılması, layihədə material istifadəsi
+  və hesabatlar. İstifadəçi idarə etmir.
 - Təchizatçı: çatışmazlıqları izləmək, satınalma sifarişləri yaratmaq/ləğv etmək;
   materialın faktiki mədaxilini anbar müdiri qeyd edir.
 
@@ -69,7 +79,8 @@ qəbul atomik tranzaksiya ilə bloklanır.
   varsa, yalnız “Köhnə qalıq (bölüşdürülməmiş)” kimi görünür; layihəyə transfer
   oluna bilər. Yeni alış və ya transfer ona mədaxil edilmir.
 - Əvvəlki stok, istifadəçilər, göndərişlər və tarixçə olduğu kimi saxlanır.
-  Heç bir köhnə qalıq layihəyə avtomatik bölüşdürülmür.
+  Köhnə kataloq əlaqələri yeni layihə-material cədvəlinə keçirilir, qalıq
+  yaradılmır və heç bir köhnə qalıq layihəyə avtomatik bölüşdürülmür.
 - Göndərilməmiş açıq köhnə tələbnamələr layihə əsaslı tələbnaməyə çevrilir.
   Əvvəldən göndərilmiş hissəsi olan açıq tələbnamənin qalan tələbi “Qalan ehtiyacı
   keçir” ilə yeni tələbnaməyə köçürülür; köhnə faktiki qəbullar davam edə bilər.

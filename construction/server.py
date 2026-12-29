@@ -44,7 +44,7 @@ def import_rows(filename,data):
                     raise ValueError("oversize archive")
             workbook=load_workbook(io.BytesIO(data),read_only=True,data_only=True,keep_links=False)
             try:
-                records=list(workbook.active.iter_rows(max_row=2002,max_col=6,values_only=True))
+                records=list(workbook.active.iter_rows(max_row=2002,max_col=12,values_only=True))
             finally:
                 workbook.close()
         except Exception as exc:
@@ -56,24 +56,28 @@ def import_rows(filename,data):
     def key(value):
         return str(value or "").strip().casefold().replace("\u0307","")
     aliases={
-        "kod":"code", "material kodu":"code", "material adı":"name", "material adi":"name",
-        "kateqoriya":"category", "ölçü vahidi":"unit", "olcu vahidi":"unit",
-        "minimum qalıq":"minimum", "minimum qaliq":"minimum",
-        "ilkin qalıq":"stock", "ilkin qaliq":"stock",
+        "kod":"code", "sku":"code", "material kodu":"code", "material adı":"name", "material adi":"name",
+        "material":"name", "malın adı":"name", "malin adi":"name", "məhsul adı":"name", "mehsul adi":"name",
+        "ad":"name", "kateqoriya":"category", "ölçü vahidi":"unit", "olcu vahidi":"unit", "vahid":"unit",
+        "minimum qalıq":"minimum", "minimum qaliq":"minimum", "minimum hədd":"minimum",
+        "ilkin qalıq":"stock", "ilkin qaliq":"stock", "miqdar":"stock",
     }
     keys=[aliases.get(key(x),key(x)) for x in records[0]]
     while keys and not keys[-1]:
         keys.pop()
-    expected=["code","name","category","unit","minimum"]
-    if keys not in (expected,expected+["stock"]):
-        raise store.DomainError("Sütunlar: code, name, category, unit, minimum, stock (sonuncu seçimlidir).")
+    expected={"code","name","category","unit","minimum","stock"}
+    if not {"name","unit"}.issubset(keys) or len(keys)!=len(set(keys)) or not set(keys).issubset(expected):
+        raise store.DomainError("Material adı və ölçü vahidi vacibdir. Kod, kateqoriya və minimum hədd seçimlidir.")
     rows=[]
     for i,row in enumerate(records[1:],start=2):
         if not any(x is not None and str(x).strip() for x in row):
             continue
-        if len(row)<len(keys) or any(x is not None and str(x).strip() for x in row[len(keys):]):
-            raise store.DomainError(f"Faylın {i}-ci sətrində sütun sayı düzgün deyil.")
-        record=dict(zip(keys,[str(x).strip() if x is not None else "" for x in row[:4]]+[x if x not in ("",None) else 0 for x in row[4:len(keys)]]))
+        if any(x is not None and str(x).strip() for x in row[len(keys):]):
+            raise store.DomainError(f"Faylın {i}-ci sətrində artıq sütun var.")
+        record={}
+        for idx,k in enumerate(keys):
+            v=row[idx] if idx<len(row) else None
+            record[k]=(v if v not in ("",None) else 0) if k in {"minimum","stock"} else (str(v).strip() if v is not None else "")
         rows.append(record)
     return rows
 

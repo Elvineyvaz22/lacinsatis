@@ -62,9 +62,11 @@ class ProjectTests(unittest.TestCase):
 
     def test_catalog_and_balances_separate_by_project(self):
         self.receipt(20)
-        result=self.do("material.add",project_id=self.b,code="M-1",name="Sement",unit="kisə",stock=35)
+        result=self.do("material.add",project_id=self.b,code="M-1",name="Sement",unit="kisə")
         self.assertEqual(result["id"],self.m)
         self.assertEqual(store.balance(self.db,self.a,self.m),20000)
+        self.assertEqual(store.balance(self.db,self.b,self.m),0)
+        self.receipt(35,pid=self.b)
         self.assertEqual(store.balance(self.db,self.b,self.m),35000)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM materials WHERE code='M-1'").fetchone()[0],1)
         with self.assertRaises(store.DomainError):
@@ -72,7 +74,8 @@ class ProjectTests(unittest.TestCase):
         with self.assertRaises(store.DomainError):
             self.do("material.add",project_id=self.a,code="M-2",name="Kabel",unit="kg")
         self.do("material.assign",project_id=self.a,material_id=self.other,stock=0)
-        self.assertTrue(self.db.execute("SELECT 1 FROM stocks WHERE location_id=? AND material_id=?",(self.a,self.other)).fetchone())
+        self.assertTrue(self.db.execute("SELECT 1 FROM project_materials WHERE project_id=? AND material_id=?",(self.a,self.other)).fetchone())
+        self.assertFalse(self.db.execute("SELECT 1 FROM stocks WHERE location_id=? AND material_id=?",(self.a,self.other)).fetchone())
 
     def test_readiness_checks_project_not_other_project(self):
         self.receipt(100,pid=self.b)
@@ -170,7 +173,8 @@ class ProjectTests(unittest.TestCase):
             with self.assertRaises(store.DomainError):
                 self.new_user(old)
         pid=self.do("project.add",user=manager,name="C")["id"]
-        mid=self.do("material.add",user=manager,project_id=pid,code="NEW",name="Armatur",unit="kg",stock=15)["id"]
+        mid=self.do("material.add",user=manager,project_id=pid,code="NEW",name="Armatur",unit="kg")["id"]
+        self.receipt(15,mid=mid,pid=pid,user=manager)
         rid=self.request(20,pid=pid,mid=mid,user=manager)
         self.assertEqual(self.shortages()[(pid,mid)]["to_order"],5000)
         self.assertEqual(self.current(manager)["users"],[])
@@ -208,27 +212,29 @@ class ProjectTests(unittest.TestCase):
     def test_xlsx_import_to_selected_project_and_reuse_catalog(self):
         from openpyxl import Workbook
         book=Workbook();sheet=book.active
-        sheet.append(["code","name","category","unit","minimum","stock"])
-        sheet.append(["M-1","Sement","Tikinti","kisə",10,24])
-        sheet.append(["ELE-2","Kabel","Elektrik","m",2,100])
+        sheet.append(["code","name","category","unit","minimum"])
+        sheet.append(["M-1","Sement","Tikinti","kisə",10])
+        sheet.append(["ELE-2","Kabel","Elektrik","m",2])
         f=BytesIO();book.save(f)
         result=store.atomic(self.db,lambda:store.material_import(self.db,self.admin,import_rows("file.xlsx",f.getvalue()),self.b))
         self.assertEqual((result["count"],result["project_id"]),(2,self.b))
-        self.assertEqual(store.balance(self.db,self.b,self.m),24000)
+        self.assertEqual(store.balance(self.db,self.b,self.m),0)
         self.assertEqual(store.balance(self.db,self.a,self.m),0)
         mid=self.db.execute("SELECT id FROM materials WHERE code='ELE-2'").fetchone()[0]
-        self.assertEqual(store.balance(self.db,self.b,mid),100000)
+        self.assertEqual(store.balance(self.db,self.b,mid),0)
         self.assertEqual(store.balance(self.db,self.a,mid),0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM stocks").fetchone()[0],0)
 
     def test_csv_import_azerbaijani_and_rollback(self):
         manager=self.new_user("warehouse_manager")
-        data="Kod,Material adı,Kateqoriya,Ölçü vahidi,Minimum qalıq,İlkin qalıq\nMAT-4,Beton,Tikinti,m3,2,12.5\n".encode()
+        data="Kod,Material adı,Kateqoriya,Ölçü vahidi,Minimum qalıq\nMAT-4,Beton,Tikinti,m3,2\n".encode()
         store.atomic(self.db,lambda:store.material_import(self.db,manager,import_rows("list.csv",data),self.a))
         mid=self.db.execute("SELECT id FROM materials WHERE code='MAT-4'").fetchone()[0]
+        self.assertEqual(store.balance(self.db,self.a,mid),0)
+        self.assertIsNone(self.db.execute("SELECT * FROM movements WHERE material_id=?",(mid,)).fetchone())
+        self.receipt(12.5,mid=mid,user=manager)
         self.assertEqual(store.balance(self.db,self.a,mid),12500)
-        movement=self.db.execute("SELECT * FROM movements WHERE material_id=?",(mid,)).fetchone()
-        self.assertEqual((movement["kind"],movement["actor_id"],movement["destination_id"]),("receipt",manager["id"],self.a))
-        bad="code,name,category,unit,minimum,stock\nMAT-5,New,Tikinti,kg,0,10\nMAT-6,Invalid,Tikinti,kg,0,-1\n".encode()
+        bad="code,name,category,unit,minimum,stock\nMAT-5,New,Tikinti,kg,0,0\nMAT-6,Invalid,Tikinti,kg,0,10\n".encode()
         with self.assertRaises(store.DomainError):
             store.atomic(self.db,lambda:store.material_import(self.db,manager,import_rows("list.csv",bad),self.a))
         self.assertIsNone(self.db.execute("SELECT id FROM materials WHERE code='MAT-5'").fetchone())
@@ -255,6 +261,74 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(self.current()["requests"],[])
         self.assertFalse(self.db.execute("SELECT 1 FROM stocks WHERE material_id=? AND location_id=?",(self.other,self.a)).fetchone())
 
+    def test_catalog_only_auto_code_and_flexible_import(self):
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM stocks").fetchone()[0],0)
+        with self.assertRaises(store.DomainError):
+            self.do("material.add",project_id=self.a,code="WRONG",name="Wrong",unit="kg",stock=10)
+        self.assertIsNone(self.db.execute("SELECT * FROM materials WHERE code='WRONG'").fetchone())
+        mid=self.do("material.add",project_id=self.a,name="Beton",unit="m3")["id"]
+        code=store.exists(self.db,"materials",mid)["code"]
+        self.assertTrue(code.startswith("MAT-"))
+        result=store.atomic(self.db,lambda:store.material_import(self.db,self.admin,import_rows("file.csv","Vahid,Malın adı\nm3,Beton\nkq,Armatur\n".encode()),self.b))
+        self.assertEqual(result["count"],2)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM project_materials WHERE material_id=?",(mid,)).fetchone()[0],2)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM stocks").fetchone()[0],0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM movements").fetchone()[0],0)
+    def test_contractor_issue_requires_physical_stock_and_records_history(self):
+        manager=self.new_user("warehouse_manager")
+        buyer=self.new_user("procurement")
+        cid=self.do("contractor.add",user=manager,name="Test contractor",contact="Responsible")["id"]
+        def issue(q,user=manager):
+            return self.do("contractor.issue",user=user,project_id=self.a,contractor_id=cid,receiver="Receiver",reference="DOC",
+                lines=[{"material_id":self.m,"quantity":q}])
+        with self.assertRaises(store.DomainError):
+            issue(1)
+        self.receipt(25,user=manager)
+        with self.assertRaises(store.DomainError):
+            issue(26)
+        with self.assertRaises(store.DomainError):
+            issue(1,buyer)
+        iid=issue(20)["id"]
+        self.assertEqual(store.balance(self.db,self.a,self.m),5000)
+        self.assertEqual(store.balance(self.db,self.b,self.m),0)
+        issue_data=self.current(manager)["contractor_issues"][0]
+        self.assertEqual((issue_data["id"],issue_data["contractor_name"],issue_data["project_name"],issue_data["lines"][0]["quantity"]),(iid,"Test contractor","A",20000))
+        self.assertEqual(issue_data["history"][0]["contractor_name"],"Test contractor")
+        self.assertEqual(issue_data["history"][0]["source_id"],self.a)
+        self.assertEqual(len(self.current(buyer)["contractors"]),0)
+        lid=issue_data["lines"][0]["id"]
+        self.do("contractor.return",user=manager,issue_id=iid,lines=[{"line_id":lid,"quantity":3}],reference="RET")
+        self.assertEqual(store.balance(self.db,self.a,self.m),8000)
+        returned=self.current(manager)["contractor_issues"][0]
+        self.assertEqual(returned["lines"][0]["returned"],3000)
+        self.assertEqual(returned["history"][0]["kind"],"receipt")
+        with self.assertRaises(store.DomainError):
+            self.do("contractor.return",user=manager,issue_id=iid,lines=[{"line_id":lid,"quantity":18}])
+        self.assertEqual(store.balance(self.db,self.a,self.m),8000)
+    def test_contractor_multiline_issue_is_atomic(self):
+        cid=self.do("contractor.add",name="C")["id"]
+        self.receipt(10)
+        with self.assertRaises(store.DomainError):
+            self.do("contractor.issue",project_id=self.a,contractor_id=cid,lines=[{"material_id":self.m,"quantity":5},{"material_id":self.other,"quantity":1}])
+        self.assertEqual(store.balance(self.db,self.a,self.m),10000)
+        self.assertEqual(self.current()["contractor_issues"],[])
+    def test_linked_contractor_issue_does_not_recreate_shortages(self):
+        cid=self.do("contractor.add",name="C")["id"]
+        self.receipt(40)
+        rid=self.request(100)
+        # The remaining purchase requirement is 60, not 80 after issuing 20.
+        iid=self.do("contractor.issue",project_id=self.a,contractor_id=cid,request_id=rid,lines=[{"material_id":self.m,"quantity":20}])["id"]
+        line=self.request_state(rid)["lines"][0]
+        self.assertEqual((line["issued"],line["ready"],store.balance(self.db,self.a,self.m)),(20000,40000,20000))
+        self.assertEqual(self.shortages()[(self.a,self.m)]["to_order"],60000)
+        lid=self.current()["contractor_issues"][0]["lines"][0]["id"]
+        self.do("contractor.return",issue_id=iid,lines=[{"line_id":lid,"quantity":5}])
+        self.assertEqual(self.shortages()[(self.a,self.m)]["to_order"],60000)
+        self.receipt(60)
+        self.do("request.complete",request_id=rid)
+        self.assertEqual(self.request_state(rid)["status"],"completed")
+        with self.assertRaises(store.DomainError):
+            self.do("contractor.issue",project_id=self.b,contractor_id=cid,request_id=rid,lines=[{"material_id":self.m,"quantity":1}])
     def test_session(self):
         with self.assertRaises(store.DomainError):
             store.session_token(self.db,"admin","wrong")
@@ -271,7 +345,11 @@ class LegacyMigrationTests(unittest.TestCase):
             try:
                 old_schema=store.SCHEMA.replace(",\n    mode TEXT NOT NULL DEFAULT 'project' CHECK(mode IN ('project','legacy'))","")
                 old_schema=old_schema.replace("    project_id INTEGER REFERENCES locations(id),\n    quantity INTEGER NOT NULL CHECK(quantity>0),","    quantity INTEGER NOT NULL CHECK(quantity>0),")
-                old_schema=old_schema.replace("    received INTEGER NOT NULL DEFAULT 0 CHECK(received>=0 AND received<=delivered),\n","").replace("    shipment_id INTEGER REFERENCES shipments(id),\n","")
+                old_schema=old_schema.replace("    received INTEGER NOT NULL DEFAULT 0 CHECK(received>=0 AND received<=delivered),\n","").replace("    shipment_id INTEGER REFERENCES shipments(id),\n","").replace("    contractor_issue_id INTEGER REFERENCES contractor_issues(id),\n","")
+                import re
+                for table in ("project_materials","contractors","contractor_issues","contractor_issue_lines"):
+                    old_schema=re.sub(r"CREATE TABLE IF NOT EXISTS "+table+r" \(.*?\n\);\n","",old_schema,flags=re.S)
+                old_schema=re.sub(r"CREATE INDEX IF NOT EXISTS contractor_[^\n]+\n","",old_schema)
                 db.executescript(old_schema)
                 db.executemany("INSERT INTO locations(id,name,kind,created_at) VALUES(?,?,?,?)",[(1,"Mərkəzi anbar","central",store.now()),(2,"A","project",store.now())])
                 store.bootstrap(db,"admin","a-long-test-password")
@@ -289,6 +367,7 @@ class LegacyMigrationTests(unittest.TestCase):
                 store.init_db(db);store.init_db(db)
                 self.assertEqual(store.balance(db,1,mid),5000)
                 self.assertEqual(store.balance(db,2,mid),10000)
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM project_materials WHERE project_id=2 AND material_id=?",(mid,)).fetchone()[0],1)
                 self.assertEqual(store.exists(db,"requests",done)["mode"],"legacy")
                 self.assertEqual(store.exists(db,"requests",untouched)["mode"],"project")
                 self.assertEqual(store.exists(db,"requests",partial)["mode"],"legacy")

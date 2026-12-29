@@ -3,3 +3,5 @@
 @media(max-width:720px){.shell{display:block}.sidebar{display:none;position:fixed;z-index:9;width:244px;box-shadow:0 0 0 100vmax #071a2a75}.sidebar.open{display:flex}.mobile{display:inline-flex}.topbar{padding:0 12px;height:60px}.profile .role,.profile-name{display:none}.page{padding:15px}.stats{gap:9px}.stat{gap:8px;min-height:82px;padding:10px}.stat-icon{width:39px;height:39px}.stat-icon .icon{width:24px;height:24px}.stat span{font-size:12px}.stat strong{font-size:25px}.grid-two{grid-template-columns:1fr}.card-head{padding:12px}.page-head{gap:12px}.btn{font-size:13px;padding:9px 11px}.search{min-width:0;width:100%}td,th{padding:12px}.crumb{font-size:13px}.summary{padding:12px}}
 
 .row-blue{background:#edf5fe}.sidebar>.nav{overflow-y:auto;min-height:0}.sidebar-foot{flex:none}
+
+.sidebar>.nav{overflow-y:auto;min-height:0;flex:1;align-content:start}.sidebar-foot{flex-shrink:0}.sidebar>.nav button{min-height:44px}
