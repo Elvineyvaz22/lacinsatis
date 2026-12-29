@@ -1,6 +1,7 @@
 """Construction inventory domain. Quantities are stored as integer thousandths."""
 import hashlib
 import hmac
+import json
 import secrets
 import sqlite3
 import time
@@ -111,13 +112,40 @@ CREATE TABLE IF NOT EXISTS request_lines (
     id INTEGER PRIMARY KEY, request_id INTEGER NOT NULL REFERENCES requests(id),
     material_id INTEGER NOT NULL REFERENCES materials(id), quantity INTEGER NOT NULL CHECK(quantity>0),
     delivered INTEGER NOT NULL DEFAULT 0 CHECK(delivered>=0 AND delivered<=quantity),
+    received INTEGER NOT NULL DEFAULT 0 CHECK(received>=0 AND received<=delivered),
     UNIQUE(request_id,material_id)
+);
+CREATE TABLE IF NOT EXISTS shipments (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK(kind IN ('dispatch','transfer')),
+    request_id INTEGER REFERENCES requests(id),
+    source_id INTEGER NOT NULL REFERENCES locations(id),
+    destination_id INTEGER NOT NULL REFERENCES locations(id),
+    dispatched_by INTEGER NOT NULL REFERENCES users(id),
+    dispatched_at TEXT NOT NULL, reference TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+    CHECK(source_id<>destination_id)
+);
+CREATE TABLE IF NOT EXISTS shipment_lines (
+    id INTEGER PRIMARY KEY,
+    shipment_id INTEGER NOT NULL REFERENCES shipments(id),
+    request_line_id INTEGER REFERENCES request_lines(id),
+    material_id INTEGER NOT NULL REFERENCES materials(id),
+    quantity INTEGER NOT NULL CHECK(quantity>0),
+    received INTEGER NOT NULL DEFAULT 0 CHECK(received>=0 AND received<=quantity)
+);
+CREATE TABLE IF NOT EXISTS shipment_events (
+    id INTEGER PRIMARY KEY,
+    shipment_id INTEGER NOT NULL REFERENCES shipments(id),
+    kind TEXT NOT NULL CHECK(kind IN ('receipt','discrepancy')),
+    actor_id INTEGER NOT NULL REFERENCES users(id),
+    note TEXT NOT NULL, created_at TEXT NOT NULL, details TEXT NOT NULL DEFAULT '[]'
 );
 CREATE TABLE IF NOT EXISTS movements (
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('receipt','dispatch','transfer','consumption')),
     material_id INTEGER NOT NULL REFERENCES materials(id), quantity INTEGER NOT NULL CHECK(quantity>0),
     source_id INTEGER REFERENCES locations(id), destination_id INTEGER REFERENCES locations(id),
     actor_id INTEGER NOT NULL REFERENCES users(id), request_id INTEGER REFERENCES requests(id),
+    shipment_id INTEGER REFERENCES shipments(id),
     reference TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS audit (
@@ -134,14 +162,32 @@ CREATE TABLE IF NOT EXISTS purchase_orders (
 );
 CREATE INDEX IF NOT EXISTS movements_locations ON movements(source_id,destination_id);
 CREATE INDEX IF NOT EXISTS request_lines_request ON request_lines(request_id);
+CREATE INDEX IF NOT EXISTS shipment_lines_shipment ON shipment_lines(shipment_id);
+CREATE INDEX IF NOT EXISTS shipment_events_shipment ON shipment_events(shipment_id);
 """
 def init_db(db):
     db.execute("PRAGMA journal_mode = WAL")
     db.executescript(SCHEMA)
-    db.execute("INSERT OR IGNORE INTO locations(id,name,kind,created_at) VALUES(1,'Mərkəzi anbar','central',?)", (now(),))
-    # The original schema uses 'approved' for dispatchable requests.
-    # No approval or stock reservation is required in the new workflow.
-    db.execute("UPDATE requests SET status='approved' WHERE status='pending'")
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        # Upgrades from the old immediate-transfer workflow: every historical
+        # dispatch already credited destination stock, so consider it received.
+        # Never change balances or create fictional new shipment events.
+        if "received" not in {r["name"] for r in db.execute("PRAGMA table_info(request_lines)")}:
+            db.execute("ALTER TABLE request_lines ADD COLUMN received INTEGER NOT NULL DEFAULT 0 CHECK(received>=0 AND received<=delivered)")
+            db.execute("UPDATE request_lines SET received=delivered")
+        if "shipment_id" not in {r["name"] for r in db.execute("PRAGMA table_info(movements)")}:
+            db.execute("ALTER TABLE movements ADD COLUMN shipment_id INTEGER REFERENCES shipments(id)")
+        if "details" not in {r["name"] for r in db.execute("PRAGMA table_info(shipment_events)")}:
+            db.execute("ALTER TABLE shipment_events ADD COLUMN details TEXT NOT NULL DEFAULT '[]'")
+        db.execute("CREATE INDEX IF NOT EXISTS movements_shipment ON movements(shipment_id)")
+        db.execute("INSERT OR IGNORE INTO locations(id,name,kind,created_at) VALUES(1,'Mərkəzi anbar','central',?)", (now(),))
+        # 'approved' is the internal legacy label for dispatchable requests.
+        db.execute("UPDATE requests SET status='approved' WHERE status='pending'")
+        db.commit()
+    except BaseException:
+        db.rollback()
+        raise
 
 def bootstrap(db, username, password, name="Sistem administratoru"):
     if db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
@@ -203,13 +249,41 @@ def change(db, location, material, delta):
     db.execute("""INSERT INTO stocks(location_id,material_id,quantity) VALUES(?,?,?)
         ON CONFLICT(location_id,material_id) DO UPDATE SET quantity=excluded.quantity""",(location,material,updated))
 
-def movement(db, user, kind, material, amount, source, dest, reference="", note="", request_id=None):
+def movement(db, user, kind, material, amount, source, dest, reference="", note="", request_id=None,
+             shipment_id=None, defer_destination=False):
     if source is not None:
         change(db,source,material,-amount)
-    if dest is not None:
+    if dest is not None and not defer_destination:
         change(db,dest,material,amount)
-    db.execute("""INSERT INTO movements(kind,material_id,quantity,source_id,destination_id,actor_id,request_id,reference,note,created_at)
-        VALUES(?,?,?,?,?,?,?,?,?,?)""",(kind,material,amount,source,dest,user["id"],request_id,reference,note,now()))
+    db.execute("""INSERT INTO movements(kind,material_id,quantity,source_id,destination_id,actor_id,request_id,shipment_id,reference,note,created_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)""",(kind,material,amount,source,dest,user["id"],request_id,shipment_id,reference,note,now()))
+
+def create_shipment(db,user,kind,source,dest,reference,note,request_id=None):
+    return db.execute("""INSERT INTO shipments(kind,request_id,source_id,destination_id,dispatched_by,dispatched_at,reference,note)
+        VALUES(?,?,?,?,?,?,?,?)""",(kind,request_id,source,dest,user["id"],now(),reference,note)).lastrowid
+
+def ship_line(db,user,shipment,kind,source,dest,material,amount,reference,note,request_id=None,request_line_id=None):
+    db.execute("""INSERT INTO shipment_lines(shipment_id,request_line_id,material_id,quantity)
+        VALUES(?,?,?,?)""",(shipment,request_line_id,material,amount))
+    movement(db,user,kind,material,amount,source,dest,reference,note,request_id,shipment,True)
+
+def receiver_permission(user,shipment):
+    dest=shipment["destination_id"]
+    if user["role"]=="admin":
+        return
+    if dest==CENTRAL:
+        require(user,WAREHOUSE)
+    else:
+        require(user,SCOPED)
+        project_scope(user,dest)
+
+def update_request_status(db,request_id):
+    if request_id is None:
+        return
+    remaining=db.execute("SELECT 1 FROM request_lines WHERE request_id=? AND received<quantity",(request_id,)).fetchone()
+    dispatched=db.execute("SELECT 1 FROM request_lines WHERE request_id=? AND delivered>0",(request_id,)).fetchone()
+    db.execute("UPDATE requests SET status=? WHERE id=?",
+        ("completed" if not remaining else "partial" if dispatched else "approved",request_id))
 
 def audit(db,user,action,target):
     db.execute("INSERT INTO audit(actor_id,action,target,created_at) VALUES(?,?,?,?)",(user["id"],action,str(target),now()))
@@ -283,7 +357,16 @@ def execute(db,user, body):
             if source==dest:
                 raise DomainError("Göndərən və qəbul edən anbar eyni ola bilməz.")
         material=exists(db,"materials",body.get("material_id"))["id"]
-        movement(db,user,action,material,qty(body.get("quantity")),source,dest,label(body.get("reference",""),"Sənəd",160,False),label(body.get("note",""),"Qeyd",500,False))
+        amount=qty(body.get("quantity"))
+        reference=label(body.get("reference",""),"Sənəd",160,False)
+        note=label(body.get("note",""),"Qeyd",500,False)
+        if action=="transfer":
+            sid=create_shipment(db,user,"transfer",source,dest,reference,note)
+            ship_line(db,user,sid,"transfer",source,dest,material,amount,
+                f"TT-{sid:05d}"+(" / "+reference if reference else ""),note)
+            audit(db,user,"transfer.send",sid)
+            return {"shipment_id":sid}
+        movement(db,user,action,material,amount,source,dest,reference,note)
         return {}
     if action=="request.add":
         require(user,{"admin","engineer","project_manager"})
@@ -313,6 +396,8 @@ def execute(db,user, body):
         choices=body.get("lines")
         if not isinstance(choices,list) or not choices or len(choices)>200:
             raise DomainError("Göndəriləcək materialları seçin.")
+        note=label(body.get("note",""),"Qeyd",500,False)
+        sid=create_shipment(db,user,"dispatch",CENTRAL,req["project_id"],f"TL-{req['id']:05d}",note,req["id"])
         seen=set()
         for line in choices:
             if not isinstance(line,dict):
@@ -327,12 +412,55 @@ def execute(db,user, body):
             amount=qty(line.get("quantity"))
             if amount>row["quantity"]-row["delivered"]:
                 raise DomainError("Tələb olunan miqdardan çox göndərilə bilməz.",409)
-            movement(db,user,"dispatch",row["material_id"],amount,CENTRAL,req["project_id"],
-                f"TL-{req['id']:05d}",label(body.get("note",""),"Qeyd",500,False),req["id"])
+            ship_line(db,user,sid,"dispatch",CENTRAL,req["project_id"],row["material_id"],amount,
+                f"TT-{sid:05d} / TL-{req['id']:05d}",note,req["id"],lid)
             db.execute("UPDATE request_lines SET delivered=delivered+? WHERE id=?",(amount,lid))
-        unfinished=db.execute("SELECT 1 FROM request_lines WHERE request_id=? AND delivered<quantity",(req["id"],)).fetchone()
-        db.execute("UPDATE requests SET status=? WHERE id=?",("partial" if unfinished else "completed",req["id"]))
+        update_request_status(db,req["id"])
         audit(db,user,action,req["id"])
+        return {"shipment_id":sid}
+    if action in {"shipment.receive","shipment.report"}:
+        shipment=exists(db,"shipments",body.get("shipment_id"))
+        receiver_permission(user,shipment)
+        sid=shipment["id"]
+        if not db.execute("SELECT 1 FROM shipment_lines WHERE shipment_id=? AND received<quantity",(sid,)).fetchone():
+            raise DomainError("Göndəriş artıq tam qəbul edilib.",409)
+        if action=="shipment.report":
+            note=label(body.get("note"),"Miqdar fərqi / problem",500)
+            db.execute("INSERT INTO shipment_events(shipment_id,kind,actor_id,note,created_at) VALUES(?,'discrepancy',?,?,?)",
+                (sid,user["id"],note,now()))
+            audit(db,user,action,sid)
+            return {}
+        choices=body.get("lines")
+        if not isinstance(choices,list) or not 1<=len(choices)<=200:
+            raise DomainError("Faktiki qəbul edilən materialları seçin.")
+        note=label(body.get("note",""),"Qeyd",500,False)
+        seen=set()
+        received_details=[]
+        for choice in choices:
+            if not isinstance(choice,dict):
+                raise DomainError("Material sətiri düzgün deyil.")
+            lid=ident(choice.get("line_id"))
+            if lid in seen:
+                raise DomainError("Təkrarlanan sətir.")
+            seen.add(lid)
+            line=db.execute("SELECT * FROM shipment_lines WHERE id=? AND shipment_id=?",(lid,sid)).fetchone()
+            if not line:
+                raise DomainError("Göndəriş sətiri tapılmadı.",404)
+            amount=qty(choice.get("quantity"))
+            if amount>line["quantity"]-line["received"]:
+                raise DomainError("Göndərilən qalan miqdardan çox qəbul etmək olmaz.",409)
+            # Only a destination receipt credits stock. The departure already
+            # reduced source stock; never deduct it for a second time.
+            movement(db,user,"receipt",line["material_id"],amount,None,shipment["destination_id"],
+                f"TT-{sid:05d}",note,shipment["request_id"],sid)
+            db.execute("UPDATE shipment_lines SET received=received+? WHERE id=?",(amount,lid))
+            if line["request_line_id"] is not None:
+                db.execute("UPDATE request_lines SET received=received+? WHERE id=?",(amount,line["request_line_id"]))
+            received_details.append({"material_id":line["material_id"],"quantity":amount})
+        db.execute("INSERT INTO shipment_events(shipment_id,kind,actor_id,note,created_at,details) VALUES(?,'receipt',?,?,?,?)",
+            (sid,user["id"],note,now(),json.dumps(received_details)))
+        update_request_status(db,shipment["request_id"])
+        audit(db,user,action,sid)
         return {}
     if action=="purchase.add":
         require(user,PROCUREMENT)
@@ -402,6 +530,32 @@ def state(db,user):
         s.name AS source, d.name AS destination FROM movements m JOIN materials mat ON m.material_id=mat.id
         JOIN users a ON m.actor_id=a.id LEFT JOIN locations s ON s.id=m.source_id LEFT JOIN locations d ON d.id=m.destination_id """
     movements=rows(movement_sql+("WHERE m.source_id=? OR m.destination_id=? " if scoped else "")+"ORDER BY m.id DESC",(pid,pid) if scoped else ())
+    ship_filter="WHERE (sh.source_id=? OR sh.destination_id=?) " if scoped else ""
+    ship_args=(pid,pid) if scoped else ()
+    shipments=rows("""SELECT sh.*,s.name AS source,d.name AS destination,u.name AS dispatcher
+        FROM shipments sh JOIN locations s ON s.id=sh.source_id JOIN locations d ON d.id=sh.destination_id
+        JOIN users u ON u.id=sh.dispatched_by """+ship_filter+"ORDER BY sh.id DESC",ship_args)
+    ship_lines=rows("""SELECT l.*,m.name AS material_name,m.code,m.unit
+        FROM shipment_lines l JOIN shipments sh ON sh.id=l.shipment_id JOIN materials m ON m.id=l.material_id """
+        +ship_filter+"ORDER BY l.id",ship_args)
+    ship_events=rows("""SELECT e.*,u.name AS actor FROM shipment_events e
+        JOIN shipments sh ON sh.id=e.shipment_id JOIN users u ON u.id=e.actor_id """
+        +ship_filter+"ORDER BY e.id DESC",ship_args)
+    lines_by_ship={}
+    events_by_ship={}
+    for line in ship_lines:
+        lines_by_ship.setdefault(line["shipment_id"],[]).append(line)
+    for event in ship_events:
+        event["details"]=json.loads(event["details"])
+        events_by_ship.setdefault(event["shipment_id"],[]).append(event)
+    for shipment in shipments:
+        ship_id=shipment["id"]
+        items=lines_by_ship.get(ship_id,[])
+        events=events_by_ship.get(ship_id,[])
+        shipment["lines"]=items
+        shipment["events"]=events
+        shipment["status"]="completed" if items and all(l["received"]==l["quantity"] for l in items) else "partial" if any(l["received"] for l in items) else "in_transit"
+        shipment["reported"]=shipment["status"]!="completed" and any(e["kind"]=="discrepancy" for e in events)
     purchases=[]
     shortages=[]
     if user["role"] in SUPPLY_VISIBLE:
@@ -430,6 +584,6 @@ def state(db,user):
         WHERE d.required>COALESCE(s.quantity,0) ORDER BY m.name""")
     public_user={key:user[key] for key in ("id","username","name","role","project_id","csrf") if key in user.keys()}
     return {"user":public_user,"roles":{**ROLES,**LEGACY_ROLES},"assignable_roles":ROLES,"locations":loc,"stocks":stock,"materials":rows("SELECT * FROM materials ORDER BY name"),
-            "requests":req,"movements":movements,
+            "requests":req,"movements":movements,"shipments":shipments,
             "purchase_orders":purchases,"shortages":shortages,
             "users":rows("SELECT id,username,name,role,project_id,active FROM users ORDER BY id") if user["role"]=="admin" else []}

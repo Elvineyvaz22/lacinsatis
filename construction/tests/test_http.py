@@ -55,9 +55,19 @@ class HttpTests(unittest.TestCase):
                 self.assertEqual(s["shortages"][0]["to_order"],30000)
                 line=s["requests"][0]["lines"][0]
                 self.assertEqual(line["delivered"],0)
-                action("request.dispatch",request_id=rid,lines=[{"line_id":line["id"],"quantity":50}])
+                sid=action("request.dispatch",request_id=rid,lines=[{"line_id":line["id"],"quantity":50}])["shipment_id"]
                 s=call("/api/state")
                 self.assertEqual(s["requests"][0]["status"],"partial")
+                self.assertEqual({x["location_id"]:x["quantity"] for x in s["stocks"]},{1:0})
+                self.assertEqual(s["shipments"][0]["status"],"in_transit")
+                shipline=s["shipments"][0]["lines"][0]["id"]
+                action("shipment.receive",shipment_id=sid,lines=[{"line_id":shipline,"quantity":30}])
+                s=call("/api/state")
+                self.assertEqual(s["shipments"][0]["status"],"partial")
+                self.assertEqual({x["location_id"]:x["quantity"] for x in s["stocks"]},{1:0,pid:30000})
+                action("shipment.report",shipment_id=sid,note="20 still missing")
+                action("shipment.receive",shipment_id=sid,lines=[{"line_id":shipline,"quantity":20}])
+                s=call("/api/state")
                 self.assertEqual({x["location_id"]:x["quantity"] for x in s["stocks"]},{1:0,pid:50000})
                 order=action("purchase.add",material_id=mid,quantity=30,supplier="Test supplier")["id"]
                 action("purchase.receive",purchase_id=order,quantity=30,reference="INV")

@@ -26,14 +26,23 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
   ilkin olaraq sıfır qalıqla yaradılır; alışlar mədaxil kimi ayrıca yazılır.
   Mövcud və təkrar kodlar idxalı dayandırır, heç bir sətir qismən yazılmır.
 - Təchizatçı → mərkəzi anbar (mədaxil).
-- Sahə mühəndisi → birbaşa anbar müdirinə tələbnamə → faktiki təhvil → layihə anbarı.
+- Sahə mühəndisi → birbaşa anbar müdirinə tələbnamə → göndəriş → yolda →
+  sahə mühəndisinin faktiki qəbul təsdiqi → layihə anbarı.
   Rəhbər təsdiqi tələb olunmur. Köhnə gözləyən tələbnamələr işə salınarkən göndəriş üçün açılır,
   baxılmış və bağlanmış köhnə tələbnamələr saxlanılır.
 - Çatışmayan materiallar rəngli göstərilir; hissə-hissə göndərmək mümkündür.
+- Təhvil-təslim: hər göndərişin ayrıca TT nömrəsi, göndərən, mənbə, təyinat,
+  material miqdarı, faktiki qəbul edən və vaxtı qeyd edilir. Göndəriş mənbə
+  qalığını azaldır, qəbul isə yalnız faktiki qəbul edilmiş miqdarı təyinat
+  qalığına artırır. Qismən qəbul və fərq qeydləri mümkündür.
+- Yolda olan materiallar faktiki stokdan ayrıdır və ayrıca hesabatda göstərilir.
+  Fərq bildirildikdə qəbul edilməyən miqdar yolda qalır; itki/silinmə və
+  mübahisəli göndərişin yekun bağlanması ayrıca sonrakı prosesdir.
 - Təchizat: bütün açıq tələbnamələrin material ehtiyacı mərkəzi qalıqla müqayisə edilir.
   Təchizat məsulu sifariş yaradır; yolda olan sifarişlər ayrıca hesablanır.
   Anbar müdiri faktiki gələn miqdarı qismən və ya tam mədaxil edir.
-- Layihədən layihəyə və ya mərkəzi anbara transfer; layihədə istifadə.
+- Layihədən layihəyə və ya mərkəzi anbara transfer də eyni qəbul axınından
+  keçir. Layihədə istifadə faktiki qalıqdan çıxılır.
 - Anbar qalığından çox çıxış və tələb olunan miqdardan artıq göndəriş bloklanır.
 - Hər hərəkətdə vaxt, məsul şəxs, mənbə, təyinat, miqdar və sənəd qeydi saxlanır.
 - CSV hesabatları, layihə üzrə məhdud istifadəçi çıxışı.
@@ -41,8 +50,10 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
 ## Rollar
 - Texniki Super Admin: bütün əməliyyatlar, layihələr və istifadəçilər.
 - Rəhbər: bütün layihələrə, qalıqlara, tələbnamələrə, təchizata və hesabatlara baxış.
-- Sahə mühəndisi: yalnız təyin olunan layihə, birbaşa tələbnamə və material istifadəsi.
-- Anbar müdiri: kataloq, idxal, mədaxil, çıxış, transfer, istifadə.
+- Sahə mühəndisi: yalnız təyin olunan layihə, birbaşa tələbnamə, gələn
+  göndərişin qismən/tam qəbulu, fərq bildirişi və material istifadəsi.
+- Anbar müdiri: kataloq, idxal, mədaxil, göndəriş, transfer, istifadə,
+  mərkəzi anbara geri qaytarılan transferin faktiki qəbulu.
 - Təchizat üzrə məsul şəxs: çatışmazlıqları izləmək, satınalma sifarişləri yaratmaq/ləğv etmək;
   materialın faktiki mədaxilini anbar müdiri qeyd edir.
 
@@ -52,12 +63,17 @@ amma mövcud hesablar girişi itirməsin deyə əvvəlki məhdud girişləri sax
 Miqdar vahidləri qarışdırılmır: yekunda material çeşidi sayı göstərilir.
 Qalıqlar millivahid səviyyəsində tam ədədlərlə saxlanır. Tələbnamə yaradılması
 rezerv etmir; faktiki göndərişdə atomik transaction ilə qalıq yenidən yoxlanılır.
+Əvvəlki versiyanın artıq təyinat qalığına yazılmış göndərişləri tarixi qəbul
+edilmiş kimi qorunur. Miqrasiya onların stokunu dəyişmir; yeni göndərişlər
+üçün ayrıca təhvil-təslim qeydi yaradılır.
 
 ## Test
 `python -m unittest discover -s tests -v`
 
+`node tests/test_ui.cjs` — interfeys şablonlarının rol və qəbul miqdarı testi.
+
 ## Növbəti mərhələ
-Transferin qarşı tərəfdən ayrıca elektron qəbul təsdiqi, sənəd əlavələri,
+Göndəriş fərqinin araşdırılması/yekun bağlanması, sənəd əlavələri,
 istifadəçi redaktəsi
 və parol yeniləmə prosesi, qiymət/maliyyə modulu (tələb olunarsa), Excel
 hesabatlarının birbaşa XLSX ixracı və yerləşdirmə zamanı təhlükəsizlik auditi.
