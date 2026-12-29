@@ -9,12 +9,18 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 ROLES = {
-    "admin": "Super Admin", "director": "Rəhbər",
-    "engineer": "Sahə mühəndisi", "warehouse_manager": "Anbar müdiri",
-    "procurement": "Təchizat üzrə məsul şəxs",
+    "admin": "Super Admin",
+    "warehouse_manager": "Anbar müdiri",
+    "procurement": "Təchizatçı",
 }
-# Existing accounts retain their limited access, but these roles are no longer assignable.
-LEGACY_ROLES = {"project_manager": "Layihə rəhbəri (köhnə rol)", "warehouse_worker": "Anbar işçisi (köhnə rol)"}
+# Old accounts retain their original permissions until explicitly reassigned.
+LEGACY_ROLES = {
+    "director": "Rəhbər (köhnə rol)",
+    "engineer": "Sahə mühəndisi (köhnə rol)",
+    "project_manager": "Layihə rəhbəri (köhnə rol)",
+    "warehouse_worker": "Anbar işçisi (köhnə rol)",
+}
+OPERATORS = {"admin", "warehouse_manager"}
 SCOPED = {"project_manager", "engineer"}
 WAREHOUSE = {"admin", "warehouse_manager", "warehouse_worker"}
 PROCUREMENT = {"admin", "procurement"}
@@ -269,7 +275,7 @@ def ship_line(db,user,shipment,kind,source,dest,material,amount,reference,note,r
 
 def receiver_permission(user,shipment):
     dest=shipment["destination_id"]
-    if user["role"]=="admin":
+    if user["role"] in OPERATORS:
         return
     if dest==CENTRAL:
         require(user,WAREHOUSE)
@@ -298,12 +304,18 @@ def material_add(db, row):
         raise DomainError(f"Material kodu artıq mövcuddur: {code}",409)
     return db.execute("INSERT INTO materials(code,name,category,unit,minimum,created_at) VALUES(?,?,?,?,?,?)",(code,name,category,unit,minimum,now())).lastrowid
 
+def initial_stock(db,user,mid,row):
+    amount=qty(row.get("stock",0),True)
+    if amount:
+        movement(db,user,"receipt",mid,amount,None,CENTRAL,"İlkin qalıq","Kataloq yaradılarkən ilkin qalıq")
+
 def material_import(db,user,rows):
     require(user,{"admin","warehouse_manager"})
     if not isinstance(rows,list) or not rows or len(rows)>2000 or any(not isinstance(row,dict) for row in rows):
         raise DomainError("1–2000 material daxil edilməlidir.")
     for row in rows:
-        material_add(db,row)
+        mid=material_add(db,row)
+        initial_stock(db,user,mid,row)
     audit(db,user,"materials.import",len(rows))
     return {"count":len(rows)}
 
@@ -314,6 +326,7 @@ def execute(db,user, body):
     if action=="material.add":
         require(user,{"admin","warehouse_manager"})
         number=material_add(db,body)
+        initial_stock(db,user,number,body)
         audit(db,user,action,number)
         return {"id":number}
     if action=="material.minimum":
@@ -323,7 +336,7 @@ def execute(db,user, body):
         audit(db,user,action,number)
         return {}
     if action=="project.add":
-        require(user,{"admin"})
+        require(user,OPERATORS)
         number=db.execute("INSERT INTO locations(name,kind,address,created_at) VALUES(?,'project',?,?)",
              (label(body.get("name"),"Layihə adı"),label(body.get("address",""),"Ünvan",200,False),now())).lastrowid
         audit(db,user,action,number)
@@ -333,7 +346,7 @@ def execute(db,user, body):
         role=body.get("role")
         if role not in ROLES:
             raise DomainError("Rol düzgün deyil.")
-        pid=project(db,body.get("project_id"))["id"] if role in SCOPED else None
+        pid=None
         password=label(body.get("password"),"Şifrə",128)
         if len(password)<12:
             raise DomainError("Şifrə minimum 12 simvoldan ibarət olmalıdır.")
@@ -341,6 +354,19 @@ def execute(db,user, body):
             (label(body.get("username"),"İstifadəçi adı",64),label(body.get("name"),"Ad soyad"),password_hash(password),role,pid)).lastrowid
         audit(db,user,action,number)
         return {"id":number}
+    if action=="user.role":
+        require(user,{"admin"})
+        target=exists(db,"users",body.get("user_id"))
+        role=body.get("role")
+        if role not in ROLES:
+            raise DomainError("Rol düzgün deyil.")
+        if target["id"]==user["id"]:
+            raise DomainError("Öz rolunuzu dəyişmək olmaz.",409)
+        if target["role"]!=role:
+            db.execute("UPDATE users SET role=?,project_id=NULL WHERE id=?",(role,target["id"]))
+            db.execute("DELETE FROM sessions WHERE user_id=?",(target["id"],))
+            audit(db,user,action,target["id"])
+        return {}
     if action=="receipt":
         require(user,WAREHOUSE)
         material=exists(db,"materials",body.get("material_id"))["id"]
@@ -369,7 +395,7 @@ def execute(db,user, body):
         movement(db,user,action,material,amount,source,dest,reference,note)
         return {}
     if action=="request.add":
-        require(user,{"admin","engineer","project_manager"})
+        require(user,OPERATORS | SCOPED)
         pid=project(db,body.get("project_id"))["id"]
         project_scope(user,pid)
         lines=body.get("lines")

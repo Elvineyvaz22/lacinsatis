@@ -44,7 +44,7 @@ def import_rows(filename,data):
                     raise ValueError("oversize archive")
             workbook=load_workbook(io.BytesIO(data),read_only=True,data_only=True,keep_links=False)
             try:
-                records=list(workbook.active.iter_rows(max_row=2002,max_col=5,values_only=True))
+                records=list(workbook.active.iter_rows(max_row=2002,max_col=6,values_only=True))
             finally:
                 workbook.close()
         except Exception as exc:
@@ -53,17 +53,28 @@ def import_rows(filename,data):
         raise store.DomainError("Yalnız .xlsx və .csv faylı qəbul edilir.")
     if not records:
         raise store.DomainError("Fayl boşdur.")
-    keys=[str(x or "").strip().lower() for x in records[0]]
+    def key(value):
+        return str(value or "").strip().casefold().replace("\u0307","")
+    aliases={
+        "kod":"code", "material kodu":"code", "material adı":"name", "material adi":"name",
+        "kateqoriya":"category", "ölçü vahidi":"unit", "olcu vahidi":"unit",
+        "minimum qalıq":"minimum", "minimum qaliq":"minimum",
+        "ilkin qalıq":"stock", "ilkin qaliq":"stock",
+    }
+    keys=[aliases.get(key(x),key(x)) for x in records[0]]
+    while keys and not keys[-1]:
+        keys.pop()
     expected=["code","name","category","unit","minimum"]
-    if keys!=expected:
-        raise store.DomainError("Sütunlar belə olmalıdır: code, name, category, unit, minimum.")
+    if keys not in (expected,expected+["stock"]):
+        raise store.DomainError("Sütunlar: code, name, category, unit, minimum, stock (sonuncu seçimlidir).")
     rows=[]
-    for row in records[1:]:
+    for i,row in enumerate(records[1:],start=2):
         if not any(x is not None and str(x).strip() for x in row):
             continue
-        if len(row)!=5:
-            raise store.DomainError("Excel sətirində 5 sütun olmalıdır.")
-        rows.append(dict(zip(expected,[str(x).strip() if x is not None else "" for x in row[:4]]+[row[4] if row[4] not in ("",None) else 0])))
+        if len(row)<len(keys) or any(x is not None and str(x).strip() for x in row[len(keys):]):
+            raise store.DomainError(f"Faylın {i}-ci sətrində sütun sayı düzgün deyil.")
+        record=dict(zip(keys,[str(x).strip() if x is not None else "" for x in row[:4]]+[x if x not in ("",None) else 0 for x in row[4:len(keys)]]))
+        rows.append(record)
     return rows
 
 class Handler(BaseHTTPRequestHandler):

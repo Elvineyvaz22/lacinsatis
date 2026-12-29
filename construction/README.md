@@ -22,12 +22,14 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
 
 ## Əməliyyat axını
 - Kataloq: material kodu, adı, kateqoriyası, ölçü vahidi, minimum qalıq.
-- Excel və CSV idxalı: ilk sətir `code,name,category,unit,minimum`. Materiallar
-  ilkin olaraq sıfır qalıqla yaradılır; alışlar mədaxil kimi ayrıca yazılır.
-  Mövcud və təkrar kodlar idxalı dayandırır, heç bir sətir qismən yazılmır.
+- Excel və CSV idxalı: ilk sətir `code,name,category,unit,minimum,stock`.
+  Alternativ başlıqlar: Kod, Material adı, Kateqoriya, Ölçü vahidi, Minimum qalıq, İlkin qalıq.
+  Sonuncu (stock) seçimlidir; boş olduqda ilkin qalıq 0-dır. Göstərilən ilkin
+  qalıq mərkəzi anbara ayrıca mədaxil kimi yazılır. Mövcud və təkrar kodlar
+  idxalı dayandırır, heç bir sətir qismən yazılmır.
 - Təchizatçı → mərkəzi anbar (mədaxil).
-- Sahə mühəndisi → birbaşa anbar müdirinə tələbnamə → göndəriş → yolda →
-  sahə mühəndisinin faktiki qəbul təsdiqi → layihə anbarı.
+- Anbar müdiri → layihə üçün tələbnamə → göndəriş → yolda →
+  anbar müdirinin sahədə faktiki qəbul təsdiqi → layihə anbarı.
   Rəhbər təsdiqi tələb olunmur. Köhnə gözləyən tələbnamələr işə salınarkən göndəriş üçün açılır,
   baxılmış və bağlanmış köhnə tələbnamələr saxlanılır.
 - Çatışmayan materiallar rəngli göstərilir; hissə-hissə göndərmək mümkündür.
@@ -48,17 +50,17 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
 - CSV hesabatları, layihə üzrə məhdud istifadəçi çıxışı.
 
 ## Rollar
-- Texniki Super Admin: bütün əməliyyatlar, layihələr və istifadəçilər.
-- Rəhbər: bütün layihələrə, qalıqlara, tələbnamələrə, təchizata və hesabatlara baxış.
-- Sahə mühəndisi: yalnız təyin olunan layihə, birbaşa tələbnamə, gələn
-  göndərişin qismən/tam qəbulu, fərq bildirişi və material istifadəsi.
-- Anbar müdiri: kataloq, idxal, mədaxil, göndəriş, transfer, istifadə,
-  mərkəzi anbara geri qaytarılan transferin faktiki qəbulu.
-- Təchizat üzrə məsul şəxs: çatışmazlıqları izləmək, satınalma sifarişləri yaratmaq/ləğv etmək;
+Yeni hesablar üçün yalnız üç rol mövcuddur:
+- Super Admin: bütün əməliyyatlar, layihələr, istifadəçilər və rol dəyişiklikləri.
+- Anbar müdiri: material kataloqu və idxal, layihə yaratma, hər layihə üzrə
+  tələbnamə, mədaxil, göndəriş, transfer, sahədə faktiki qəbul və fərq qeydi,
+  layihədə material istifadəsi, anbar və hesabatlar. İstifadəçi idarə etmir.
+- Təchizatçı: çatışmazlıqları izləmək, satınalma sifarişləri yaratmaq/ləğv etmək;
   materialın faktiki mədaxilini anbar müdiri qeyd edir.
 
-Əvvəlki Layihə rəhbəri və Anbar işçisi rolları yeni istifadəçilərə təyin edilmir,
-amma mövcud hesablar girişi itirməsin deyə əvvəlki məhdud girişləri saxlanılır.
+Köhnə rollardakı mövcud hesabların əvvəlki məhdud səlahiyyətləri avtomatik
+genişləndirilmir. Super Admin İstifadəçilər bölməsində həmin hesabı üç yeni
+roldan birinə keçirə bilər; rol dəyişikliyi əvvəlki sessiyaları ləğv edir.
 
 Miqdar vahidləri qarışdırılmır: yekunda material çeşidi sayı göstərilir.
 Qalıqlar millivahid səviyyəsində tam ədədlərlə saxlanır. Tələbnamə yaradılması

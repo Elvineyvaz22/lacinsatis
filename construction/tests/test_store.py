@@ -36,6 +36,10 @@ class WarehouseTests(unittest.TestCase):
     def new_user(self,role,pid=None):
         number=self.do("user.add",username=role,name=role,password="a-long-test-password",role=role,project_id=pid)["id"]
         return self.db.execute("SELECT * FROM users WHERE id=?",(number,)).fetchone()
+    def legacy_user(self,role,pid=None,username=None):
+        number=self.db.execute("INSERT INTO users(username,name,password,role,project_id) VALUES(?,?,?,?,?)",
+            (username or role,role,store.password_hash("a-long-test-password"),role,pid)).lastrowid
+        return store.exists(self.db,"users",number)
     def test_stock_lifecycle(self):
         self.receipt()
         rid=self.request(120)
@@ -84,9 +88,9 @@ class WarehouseTests(unittest.TestCase):
         self.assertEqual(self.line(rid)["delivered"],0)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM shipments").fetchone()[0],0)
     def test_permissions_and_scope(self):
-        engineer=self.new_user("engineer",self.a)
+        engineer=self.legacy_user("engineer",self.a)
         manager=self.new_user("warehouse_manager")
-        director=self.new_user("director")
+        director=self.legacy_user("director")
         with self.assertRaises(store.DomainError):
             self.new_user("project_manager",self.b)
         with self.assertRaises(store.DomainError):
@@ -103,23 +107,21 @@ class WarehouseTests(unittest.TestCase):
         self.assertEqual([r["id"] for r in store.state(self.db,manager)["requests"]],[other,rid])
         self.receipt(1)
         sid=self.do("request.dispatch",user=manager,request_id=rid,lines=[{"line_id":self.line(rid)["id"],"quantity":1}])["shipment_id"]
-        with self.assertRaises(store.DomainError):
-            self.accept(sid,1,user=manager)
         self.assertEqual(store.balance(self.db,self.a,self.m),0)
-        self.accept(sid,1,user=engineer)
+        self.accept(sid,1,user=manager)
         self.assertEqual(store.balance(self.db,self.a,self.m),1000)
         self.assertNotIn("password",store.state(self.db,engineer)["user"])
     def test_shipment_receipt_permissions_and_quantities(self):
-        other=self.do("user.add",username="other",name="B Engineer",password="a-long-test-password",role="engineer",project_id=self.b)["id"]
-        engineer=self.new_user("engineer",self.a)
-        outsider=store.exists(self.db,"users",other)
+        outsider=self.legacy_user("engineer",self.b,username="other")
+        engineer=self.legacy_user("engineer",self.a)
         manager=self.new_user("warehouse_manager")
+        purchaser=self.new_user("procurement")
         self.receipt(100)
         rid=self.request(100)
         sid=self.send(rid,100)["shipment_id"]
         self.assertEqual(store.balance(self.db,self.a,self.m),0)
         self.assertEqual(store.state(self.db,outsider)["shipments"],[])
-        for invalid in (outsider,manager):
+        for invalid in (outsider,purchaser):
             with self.assertRaises(store.DomainError):
                 self.accept(sid,20,user=invalid)
         with self.assertRaises(store.DomainError):
@@ -171,11 +173,54 @@ class WarehouseTests(unittest.TestCase):
         self.db.execute("UPDATE requests SET status='pending' WHERE id=?",(rid,))
         store.init_db(self.db)
         self.assertEqual(store.exists(self.db,"requests",rid)["status"],"approved")
-        self.assertEqual(set(store.state(self.db,self.admin)["assignable_roles"]),{"admin","engineer","warehouse_manager","procurement","director"})
+        self.assertEqual(set(store.state(self.db,self.admin)["assignable_roles"]),{"admin","warehouse_manager","procurement"})
+    def test_three_roles_and_manager_workflow(self):
+        manager=self.new_user("warehouse_manager")
+        buyer=self.new_user("procurement")
+        # All new operational tasks can be performed by the same warehouse manager.
+        for old in ("engineer","director","project_manager","warehouse_worker"):
+            with self.assertRaises(store.DomainError):
+                self.new_user(old,self.a)
+        pid=self.do("project.add",user=manager,name="New project")["id"]
+        mid=self.do("material.add",user=manager,code="NEW1",name="Armatur",unit="kg",stock=15)["id"]
+        self.assertEqual(store.balance(self.db,1,mid),15000)
+        rid=self.do("request.add",user=manager,project_id=pid,lines=[{"material_id":mid,"quantity":20}])["id"]
+        self.assertEqual(store.state(self.db,buyer)["shortages"][0]["to_order"],5000)
+        sid=self.do("request.dispatch",user=manager,request_id=rid,lines=[{"line_id":self.line(rid)["id"],"quantity":15}])["shipment_id"]
+        with self.assertRaises(store.DomainError):
+            self.accept(sid,15,user=buyer)
+        self.accept(sid,15,user=manager)
+        self.assertEqual(store.balance(self.db,pid,mid),15000)
+        self.do("consumption",user=manager,source_id=pid,material_id=mid,quantity=5)
+        self.assertEqual(store.balance(self.db,pid,mid),10000)
+        self.assertEqual(store.state(self.db,manager)["users"],[])
+        for kind,values in [
+            ("request.add",{"project_id":pid,"lines":[{"material_id":mid,"quantity":1}]}),
+            ("material.add",{"code":"NO","name":"No","unit":"kg"}),
+            ("project.add",{"name":"No"}),
+            ("receipt",{"material_id":mid,"quantity":1,"reference":"NO"}),
+        ]:
+            with self.assertRaises(store.DomainError):
+                self.do(kind,user=buyer,**values)
+    def test_reassign_legacy_account_and_revoke_session(self):
+        legacy=self.legacy_user("engineer",self.a)
+        token=store.session_token(self.db,legacy["username"],"a-long-test-password")
+        manager=self.new_user("warehouse_manager")
+        with self.assertRaises(store.DomainError):
+            self.do("user.role",user=manager,user_id=legacy["id"],role="admin")
+        with self.assertRaises(store.DomainError):
+            self.do("user.role",user_id=self.admin["id"],role="procurement")
+        self.do("user.role",user_id=legacy["id"],role="warehouse_manager")
+        self.assertIsNone(store.authenticate(self.db,token))
+        updated=store.exists(self.db,"users",legacy["id"])
+        self.assertEqual(updated["role"],"warehouse_manager")
+        self.assertIsNone(updated["project_id"])
+        token=store.session_token(self.db,legacy["username"],"a-long-test-password")
+        self.assertEqual(store.authenticate(self.db,token)["role"],"warehouse_manager")
     def test_procurement_shortage_and_receipt(self):
         procurement=self.new_user("procurement")
         warehouse=self.new_user("warehouse_manager")
-        engineer=self.new_user("engineer",self.a)
+        engineer=self.legacy_user("engineer",self.a)
         self.receipt(100)
         self.request(80,self.a)
         self.request(80,self.b)
@@ -228,6 +273,30 @@ class WarehouseTests(unittest.TestCase):
         result=store.atomic(self.db,lambda:store.material_import(self.db,self.admin,import_rows("file.xlsx",f.getvalue())))
         self.assertEqual(result["count"],1)
         self.assertEqual(self.db.execute("SELECT minimum FROM materials WHERE code='ELE-1'").fetchone()[0],5000)
+    def test_import_with_initial_stock_and_azerbaijani_columns(self):
+        manager=self.new_user("warehouse_manager")
+        data="Kod,Material adı,Kateqoriya,Ölçü vahidi,Minimum qalıq,İlkin qalıq\nMAT-4,Beton,Tikinti,m3,2,12.5\n".encode()
+        result=store.atomic(self.db,lambda:store.material_import(self.db,manager,import_rows("list.csv",data)))
+        self.assertEqual(result["count"],1)
+        mid=self.db.execute("SELECT id FROM materials WHERE code='MAT-4'").fetchone()[0]
+        self.assertEqual(store.balance(self.db,1,mid),12500)
+        movement=self.db.execute("SELECT * FROM movements WHERE material_id=?",(mid,)).fetchone()
+        self.assertEqual((movement["kind"],movement["actor_id"],movement["quantity"]),("receipt",manager["id"],12500))
+        # Negative opening stock or a repeated code rolls the entire file back.
+        bad="code,name,category,unit,minimum,stock\nMAT-5,New,Tikinti,kg,0,10\nMAT-6,Invalid,Tikinti,kg,0,-1\n".encode()
+        with self.assertRaises(store.DomainError):
+            store.atomic(self.db,lambda:store.material_import(self.db,manager,import_rows("list.csv",bad)))
+        self.assertIsNone(self.db.execute("SELECT id FROM materials WHERE code='MAT-5'").fetchone())
+    def test_xlsx_initial_stock(self):
+        from io import BytesIO
+        from openpyxl import Workbook
+        book=Workbook();sheet=book.active
+        sheet.append(["code","name","category","unit","minimum","stock"])
+        sheet.append(["ELE-2","Kabel","Elektrik","m",2,100])
+        f=BytesIO();book.save(f)
+        store.atomic(self.db,lambda:store.material_import(self.db,self.admin,import_rows("file.xlsx",f.getvalue())))
+        mid=self.db.execute("SELECT id FROM materials WHERE code='ELE-2'").fetchone()[0]
+        self.assertEqual(store.balance(self.db,1,mid),100000)
     def test_session(self):
         with self.assertRaises(store.DomainError):
             store.session_token(self.db,"admin","wrong")

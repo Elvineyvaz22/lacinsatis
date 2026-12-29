@@ -7,7 +7,8 @@ const ctx=vm.createContext({document:{querySelector:element,addEventListener(){}
 vm.runInContext(fs.readFileSync(path.join(__dirname,"../static/app.js"),"utf8"),ctx);
 ctx.sample={
  user:{id:2,name:"Engineer A",username:"engineer",role:"engineer",project_id:2,csrf:"test"},
- roles:{engineer:"Sahə mühəndisi",warehouse_manager:"Anbar müdiri",admin:"Super Admin"},
+ roles:{engineer:"Sahə mühəndisi (köhnə rol)",warehouse_manager:"Anbar müdiri",admin:"Super Admin",procurement:"Təchizatçı"},
+ assignable_roles:{admin:"Super Admin",warehouse_manager:"Anbar müdiri",procurement:"Təchizatçı"},
  locations:[{id:1,name:"Mərkəzi anbar",kind:"central"},{id:2,name:"A",kind:"project"}],
  stocks:[{location_id:2,material_id:1,quantity:40000}],
  materials:[{id:1,name:"Sement",code:"MAT-001",unit:"kisə",category:"Tikinti",minimum:0}],
@@ -27,7 +28,22 @@ assert.match(els["#app"].innerHTML,/Sement · 40 kisə/);
 run('receiveForm(state.shipments[0])');
 assert.match(els["#modal-content"].innerHTML,/value="60"/);
 run('state.user.role="warehouse_manager";state.user.project_id=null;go("shipments",1)');
+assert.match(els["#app"].innerHTML,/shipment.receive:1/);
+run('go("requests")');
+assert.match(els["#app"].innerHTML,/data-action="request.add"/);
+run('go("projects")');
+assert.match(els["#app"].innerHTML,/data-action="project.add"/);
+run('go("materials")');
+assert.match(els["#app"].innerHTML,/data-action="import"/);
+run('userForm()');
+assert.match(els["#modal-content"].innerHTML,/value="warehouse_manager"/);
+assert.match(els["#modal-content"].innerHTML,/value="procurement"/);
+assert.doesNotMatch(els["#modal-content"].innerHTML,/value="engineer"/);
+run('state.user.role="procurement";go("requests")');
+assert.doesNotMatch(els["#app"].innerHTML,/data-action="request.add"/);
+run('go("shipments",1)');
 assert.doesNotMatch(els["#app"].innerHTML,/shipment.receive:1/);
+run('state.user.role="warehouse_manager"');
 run('state.shipments[0].destination_id=1;go("shipments",1)');
 assert.match(els["#app"].innerHTML,/shipment.receive:1/);
 run('state.user.role="engineer";state.user.project_id=3;go("shipments",1)');
