@@ -114,8 +114,9 @@ class HttpTests(unittest.TestCase):
                 call("/api/request-export?request_id="+str(new),expect=401)
                 call("/api/login",{"username":"manager","password":"manager-password-long"})
                 csrf=call("/api/state")["user"]["csrf"]
+                call("/api/action",{"action":"receipt","project_id":bpid,"material_id":mid,"quantity":5,"reference":"UNAUTHORIZED"},csrf,expect=403)
                 call("/api/action",{"action":"request.supply","request_id":new,"lines":[{"line_id":line["id"],"quantity":1,"unit_price":"1"}]},csrf,expect=403)
-                action("purchase.receive_batch",batch_id=sent["batch_id"],reference="INV-2",lines=[{"purchase_id":order,"quantity":15}])
+                action("purchase.receive_batch",batch_id=sent["batch_id"],lines=[{"purchase_id":order,"quantity":15}])
                 s=call("/api/state")
                 line=next(r for r in s["requests"] if r["id"]==new)["lines"][0]
                 self.assertEqual((line["procurement"]["received"],line["procurement"]["in_transit"],line["procurement"]["to_order"]),(15000,25000,30000))

@@ -51,6 +51,8 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
   qalır. Satınalmalar və transferlər başqa açıq tələbnamədə iki dəfə hesablanmır.
   Anbar müdiri hər göndərişi tam və ya qismən qəbul edə bilər; göndərilməmiş
   yeni satınalma qəbula açılmır. Yalnız faktiki qəbul edilən miqdar stok artırır.
+  Təhvil sənədinin nömrəsi və qeyd məcburi deyil. Qəbul edən istifadəçi və
+  qəbul tarixi avtomatik tarixçəyə yazılır.
   Tələbnamə və ona bağlı satınalmalar Excel (.xlsx) formatında ixrac oluna bilər.
 - Satınalma sifarişi bir layihəyə bağlıdır. Anbar müdiri faktiki gələn materialı
   həmin layihəyə mədaxil edir. Başqa layihədə olan stok avtomatik sayılmır.
@@ -73,10 +75,11 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
 Yeni hesablar üçün yalnız üç rol mövcuddur:
 - Super Admin: bütün əməliyyatlar, layihələr, istifadəçilər və rol dəyişiklikləri.
 - Anbar müdiri: material kataloqu və idxal, mövcud layihələr üzrə
-  tələbnamə, mədaxil, tamamlanma, transfer, sahədə faktiki qəbul və fərq qeydi,
+  tələbnamə, tamamlanma, transfer, sahədə faktiki qəbul və fərq qeydi,
   podratçı şirkətləri, material təhvili/qaytarılması, layihədə material istifadəsi
   və əməliyyat tarixçəsi. Layihə və istifadəçi yaratmır; ümumi hesabatlar
-  Super Admin panelində qalır.
+  Super Admin panelində qalır. Sərbəst mədaxil edə bilməz: yalnız sistemdə
+  göndərilmiş materialın faktiki qəbulunu təsdiqləyir.
 - Təchizatçı: İcmal, Tələbnamələr, Satınalmalar və Layihələr. Tələbnamələrə
   qiymətli, qismən və ya tam göndəriş cavabı vermək, satınalma sifarişləri
   yaratmaq/ləğv etmək, yola salmaq və Excel ixracı; layihə qalıqları və
@@ -87,7 +90,7 @@ Anbar müdürünün sol menyusunda beş əsas bölmə var:
 Layihələr bölməsində Qalıqlar, Transferlər və Hərəkətlər alt bölmələri,
 Tələbnamələr bölməsində isə Gözlənilən mallar alt bölməsi yerləşir.
 Satınalma üzrə faktiki tam/qismən mədaxil Gözlənilən mallar bölməsindən
-həyata keçirilir. Satınalma yaratmaq və ləğv etmək yalnız Super Admin və
+həyata keçirilir ("Materialları qəbul et" düyməsi). Satınalma yaratmaq və ləğv etmək yalnız Super Admin və
 Təchizatçıya aiddir. Layihələri yalnız Super Admin yaradır. Mövcud layihələr,
 istifadəçilər və material tarixçələri dəyişdirilmir.
 

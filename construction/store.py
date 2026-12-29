@@ -23,6 +23,7 @@ LEGACY_ROLES = {
 OPERATORS = {"admin", "warehouse_manager"}
 SCOPED = {"project_manager", "engineer"}
 WAREHOUSE = {"admin", "warehouse_manager", "warehouse_worker"}
+MANUAL_RECEIPT = {"admin", "warehouse_worker"}
 PROCUREMENT = {"admin", "procurement"}
 SUPPLY_VISIBLE = WAREHOUSE | PROCUREMENT | {"director"}
 
@@ -419,7 +420,7 @@ def assign_material(db,user,pid,row,mid=None):
     if db.execute("SELECT 1 FROM project_materials WHERE project_id=? AND material_id=?",(pid,mid)).fetchone():
         raise DomainError("Material bu layihənin kataloqunda artıq mövcuddur.",409)
     if qty(row.get("stock",0),True):
-        raise DomainError("Kataloq qalıq yaratmır. Faktiki gələn materialı Mədaxil bölməsində qeyd edin.")
+        raise DomainError("Kataloq qalıq yaratmır. Faktiki gələn materialı göndəriş üzrə qəbul edin.")
     register_material(db,pid,mid)
     return mid
 
@@ -573,7 +574,7 @@ def execute(db,user, body):
             audit(db,user,action,target["id"])
         return {}
     if action=="receipt":
-        require(user,WAREHOUSE)
+        require(user,MANUAL_RECEIPT)
         material=exists(db,"materials",body.get("material_id"))["id"]
         supplier=label(body.get("reference"),"Təchizatçı / sənəd nömrəsi")
         pid=project(db,body.get("project_id"))["id"]
@@ -838,7 +839,7 @@ def execute(db,user, body):
                 raise DomainError("Göndəriş materialı düzgün seçilməyib.")
             seen.add(order["id"])
             execute(db,user,{"action":"purchase.receive","purchase_id":order["id"],
-                             "quantity":line.get("quantity"),"reference":body.get("reference"),
+                             "quantity":line.get("quantity"),"reference":body.get("reference",""),
                              "note":body.get("note","")})
         audit(db,user,action,batch["id"])
         return {"count":len(seen)}
@@ -852,9 +853,9 @@ def execute(db,user, body):
         amount=qty(body.get("quantity"))
         remaining=order["quantity"]-order["received"]
         if amount>remaining:
-            raise DomainError("Sifarişin qalan miqdarından artıq mədaxil mümkün deyil.",409)
+            raise DomainError("Sifarişin qalan miqdarından artıq qəbul mümkün deyil.",409)
         reference=f"TS-{order['id']:05d}"+(" / "+order["supplier"] if order["supplier"] else "")
-        document=label(body.get("reference"),"Təhvil sənədi",100)
+        document=label(body.get("reference",""),"Təhvil sənədi",100,False)
         pid=order["project_id"]
         if pid is None:
             pid=project(db,body.get("project_id"))["id"]
@@ -862,7 +863,7 @@ def execute(db,user, body):
             raise DomainError("Satınalma başqa layihəyə aiddir.",409)
         rid=exists(db,"request_lines",order["request_line_id"])["request_id"] if order["request_line_id"] else None
         movement(db,user,"receipt",order["material_id"],amount,None,pid,
-            reference+" / "+document,label(body.get("note",""),"Qeyd",500,False),request_id=rid)
+            reference+(" / "+document if document else ""),label(body.get("note",""),"Qeyd",500,False),request_id=rid)
         db.execute("UPDATE purchase_orders SET received=received+?,status=?,project_id=? WHERE id=?",
             (amount,"completed" if amount==remaining else "partial",pid,order["id"]))
         audit(db,user,action,order["id"])

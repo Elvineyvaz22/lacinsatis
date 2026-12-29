@@ -206,10 +206,15 @@ class ProjectTests(unittest.TestCase):
             self.do("purchase.receive_batch",user=manager,batch_id=batch["batch_id"],reference="X",lines=[
                 {"purchase_id":o1,"quantity":100},{"purchase_id":o2,"quantity":41}])
         self.assertEqual(store.balance(self.db,self.a,self.m),0)
-        self.do("purchase.receive_batch",user=manager,batch_id=batch["batch_id"],reference="INV-1",lines=[
+        self.do("purchase.receive_batch",user=manager,batch_id=batch["batch_id"],lines=[
             {"purchase_id":o1,"quantity":100},{"purchase_id":o2,"quantity":40}])
         self.assertEqual(store.balance(self.db,self.a,self.m),100000)
         self.assertEqual(store.balance(self.db,self.a,self.other),40000)
+        for move in self.current(manager)["movements"][:2]:
+            self.assertEqual(move["actor"],manager["name"])
+            self.assertEqual(move["request_id"],rid)
+            self.assertTrue(move["reference"].startswith("TS-"))
+            self.assertFalse(move["reference"].endswith(" / "))
         p=progress()[a]
         self.assertEqual((p["sent"],p["received"],p["in_transit"],p["to_order"]),(300000,100000,200000,200000))
         later=reply([{"line_id":a,"quantity":200,"unit_price":"2.75"}],send_now=False)
@@ -220,7 +225,7 @@ class ProjectTests(unittest.TestCase):
         self.do("purchase.dispatch",user=buyer,purchase_id=o3)
         self.assertEqual((progress()[a]["sent"],progress()[a]["in_transit"],progress()[a]["to_order"]),(500000,400000,0))
         self.do("purchase.receive",user=manager,purchase_id=o1,quantity=200,reference="INV-2")
-        self.do("purchase.receive",user=manager,purchase_id=o3,quantity=200,reference="INV-3")
+        self.do("purchase.receive",user=manager,purchase_id=o3,quantity=200)
         self.assertEqual(progress()[a]["received"],500000)
         self.assertEqual(self.request_state(rid)["lines"][0]["ready"],500000)
         self.assertEqual(progress()[b]["to_order"],60000)
@@ -256,7 +261,11 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(forbidden.exception.status,403)
         pid=self.do("project.add",name="C")["id"]
         mid=self.do("material.add",user=manager,project_id=pid,code="NEW",name="Armatur",unit="kg")["id"]
-        self.receipt(15,mid=mid,pid=pid,user=manager)
+        with self.assertRaises(store.DomainError) as forbidden:
+            self.receipt(15,mid=mid,pid=pid,user=manager)
+        self.assertEqual(forbidden.exception.status,403)
+        self.assertEqual(store.balance(self.db,pid,mid),0)
+        self.receipt(15,mid=mid,pid=pid)
         rid=self.request(20,pid=pid,mid=mid,user=manager)
         self.assertEqual(self.shortages()[(pid,mid)]["to_order"],5000)
         self.assertEqual(self.current(manager)["users"],[])
@@ -314,7 +323,7 @@ class ProjectTests(unittest.TestCase):
         mid=self.db.execute("SELECT id FROM materials WHERE code='MAT-4'").fetchone()[0]
         self.assertEqual(store.balance(self.db,self.a,mid),0)
         self.assertIsNone(self.db.execute("SELECT * FROM movements WHERE material_id=?",(mid,)).fetchone())
-        self.receipt(12.5,mid=mid,user=manager)
+        self.receipt(12.5,mid=mid)
         self.assertEqual(store.balance(self.db,self.a,mid),12500)
         bad="code,name,category,unit,minimum,stock\nMAT-5,New,Tikinti,kg,0,0\nMAT-6,Invalid,Tikinti,kg,0,10\n".encode()
         with self.assertRaises(store.DomainError):
@@ -365,7 +374,7 @@ class ProjectTests(unittest.TestCase):
                 lines=[{"material_id":self.m,"quantity":q}])
         with self.assertRaises(store.DomainError):
             issue(1)
-        self.receipt(25,user=manager)
+        self.receipt(25)
         with self.assertRaises(store.DomainError):
             issue(26)
         with self.assertRaises(store.DomainError):
