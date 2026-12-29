@@ -59,12 +59,22 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
 ## Rollar
 Yeni hesablar üçün yalnız üç rol mövcuddur:
 - Super Admin: bütün əməliyyatlar, layihələr, istifadəçilər və rol dəyişiklikləri.
-- Anbar müdiri: material kataloqu və idxal, layihə yaratma, hər layihə üzrə
+- Anbar müdiri: material kataloqu və idxal, mövcud layihələr üzrə
   tələbnamə, mədaxil, tamamlanma, transfer, sahədə faktiki qəbul və fərq qeydi,
   podratçı şirkətləri, material təhvili/qaytarılması, layihədə material istifadəsi
-  və hesabatlar. İstifadəçi idarə etmir.
+  və əməliyyat tarixçəsi. Layihə və istifadəçi yaratmır; ümumi hesabatlar
+  Super Admin panelində qalır.
 - Təchizatçı: çatışmazlıqları izləmək, satınalma sifarişləri yaratmaq/ləğv etmək;
   materialın faktiki mədaxilini anbar müdiri qeyd edir.
+
+Anbar müdürünün sol menyusunda beş əsas bölmə var:
+İcmal, Materiallar, Layihələr, Tələbnamələr və Podratçılar.
+Layihələr bölməsində Qalıqlar, Transferlər və Hərəkətlər alt bölmələri,
+Tələbnamələr bölməsində isə Gözlənilən mallar alt bölməsi yerləşir.
+Satınalma üzrə faktiki tam/qismən mədaxil Gözlənilən mallar bölməsindən
+həyata keçirilir. Satınalma yaratmaq və ləğv etmək yalnız Super Admin və
+Təchizatçıya aiddir. Layihələri yalnız Super Admin yaradır. Mövcud layihələr,
+istifadəçilər və material tarixçələri dəyişdirilmir.
 
 Köhnə rollardakı mövcud hesabların əvvəlki məhdud səlahiyyətləri avtomatik
 genişləndirilmir. Super Admin İstifadəçilər bölməsində həmin hesabı üç yeni

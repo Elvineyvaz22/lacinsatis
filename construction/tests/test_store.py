@@ -172,7 +172,10 @@ class ProjectTests(unittest.TestCase):
         for old in ("director","engineer","project_manager","warehouse_worker"):
             with self.assertRaises(store.DomainError):
                 self.new_user(old)
-        pid=self.do("project.add",user=manager,name="C")["id"]
+        with self.assertRaises(store.DomainError) as forbidden:
+            self.do("project.add",user=manager,name="C")
+        self.assertEqual(forbidden.exception.status,403)
+        pid=self.do("project.add",name="C")["id"]
         mid=self.do("material.add",user=manager,project_id=pid,code="NEW",name="Armatur",unit="kg")["id"]
         self.receipt(15,mid=mid,pid=pid,user=manager)
         rid=self.request(20,pid=pid,mid=mid,user=manager)

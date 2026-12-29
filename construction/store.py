@@ -435,7 +435,7 @@ def execute(db,user, body):
         audit(db,user,action,number)
         return {}
     if action=="project.add":
-        require(user,OPERATORS)
+        require(user,{"admin"})
         number=db.execute("INSERT INTO locations(name,kind,address,created_at) VALUES(?,'project',?,?)",
              (label(body.get("name"),"Layihə adı"),label(body.get("address",""),"Ünvan",200,False),now())).lastrowid
         audit(db,user,action,number)
