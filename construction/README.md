@@ -34,7 +34,11 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
   faktiki mədaxil başqa əməliyyatdır. Eyni layihədə təkrar material bütün
   idxalı dayandırır. Maksimum 2000 material və 5 MB fayl.
 - Anbar müdiri layihə üzrə kataloqdan tələbnamə yaradır. Podratçı bu mərhələdə
-  seçilmir. Açıq tələbnamələr üzrə faktiki stok əvvəl yaranan tələbdən
+  seçilmir. Materiallar kateqoriyaya, ada və koda görə axtarılır, hər səhifədə
+  50 material göstərilir. İşarələnmiş materialların miqdarı filtr və səhifə
+  dəyişəndə saxlanılır; “Seçilənlər” bölməsindən yoxlanılır. Bir tələbnamədə
+  maksimum 200 material ola bilər. Layihə dəyişəndə seçimlər təsdiqlə sıfırlanır.
+  Açıq tələbnamələr üzrə faktiki stok əvvəl yaranan tələbdən
   başlayaraq bölünür, eyni stok iki açıq tələbə hesablanmır.
 - Təchizatçı hər layihə üzrə avtomatik çatışmazlığı görür. Həmin layihəyə
   yolda olan transfer və açıq satınalma sifarişləri yeni alınmalı miqdarı azaldır,

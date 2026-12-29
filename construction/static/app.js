@@ -578,13 +578,71 @@ function contractorReturnForm(i){
     return perform("contractor.return",{issue_id:i.id,lines:selected,reference:v.reference,note:v.note});
   },"Qəbulu təsdiqlə");
 }
-function requestLine(pid=selectedProject()) {
-  return '<div class="line-input"><div>'+select("Material","material_id",materialsFor(Number(pid)).map(m=>[m.id,m.name+" / "+m.code+" · "+m.unit]))+'</div><div>'+quantityField()+'</div>'+button("","line.remove","close","small")+'</div>';
+const REQUEST_PAGE_SIZE=50, REQUEST_MAX_LINES=200;
+const requestSearchKey = value => String(value??"").toLocaleLowerCase("az").normalize("NFD").replace(/\p{M}/gu,"").replace(/ı/g,"i").replace(/ə/g,"e");
+let requestDraft;
+function newRequestDraft(pid){
+  const materials=materialsFor(pid).map(m=>({...m,searchKey:requestSearchKey([m.name,m.code,m.category].join(" "))})).sort((a,b)=>a.name.localeCompare(b.name,"az",{numeric:true})||a.code.localeCompare(b.code,"az",{numeric:true})||a.id-b.id);
+  return {project_id:String(pid),materials,selected:new Map(),category:"",query:"",page:0,selectedOnly:false};
+}
+function requestPickerRows(draft=requestDraft){
+  const terms=requestSearchKey(draft.query).trim().split(/\s+/).filter(Boolean);
+  return draft.materials.filter(m=>draft.selectedOnly?draft.selected.has(m.id):(!draft.category||m.category===draft.category)&&terms.every(term=>m.searchKey.includes(term)));
+}
+function requestPickerResults(draft=requestDraft){
+  const rows=requestPickerRows(draft),pages=Math.max(1,Math.ceil(rows.length/REQUEST_PAGE_SIZE));
+  draft.page=Math.max(0,Math.min(draft.page,pages-1));
+  const start=draft.page*REQUEST_PAGE_SIZE;
+  const visible=rows.slice(start,start+REQUEST_PAGE_SIZE);
+  const markup=visible.map(m=>{
+    const selected=draft.selected.has(m.id),label=esc(m.name+" · "+m.code);
+    return '<tr'+(selected?' class="selected"':'')+'><td class="num"><input type="checkbox" data-request-check="'+m.id+'" aria-label="'+label+' seç" '+(selected?'checked':'')+'></td><td><strong>'+esc(m.name)+'</strong><small>'+esc(m.code)+(m.category?' · '+esc(m.category):'')+'</small></td><td>'+esc(m.unit)+'</td><td class="num">'+esc(n(balance(m.id,Number(draft.project_id))))+'</td><td><input data-request-qty="'+m.id+'" type="number" aria-label="'+label+' miqdarı" placeholder="0" min="0.001" max="1000000000" step="0.001" value="'+esc(draft.selected.get(m.id)??"")+'" '+(selected?'':'disabled')+'></td></tr>';
+  }).join("");
+  const message=!draft.project_id?"Əvvəl layihəni seçin.":!draft.materials.length?"Bu layihənin kataloqunda material yoxdur.":draft.selectedOnly?"Hələ material seçilməyib.":"Axtarışa uyğun material tapılmadı.";
+  return (visible.length?'<div class="request-result-scroll"><table><thead><tr><th class="num" scope="col">Seç</th><th scope="col">Material</th><th scope="col">Vahid</th><th class="num" scope="col">Qalıq</th><th scope="col">Miqdar</th></tr></thead><tbody>'+markup+'</tbody></table></div>':empty(message))+
+    '<div class="request-pager"><span aria-live="polite">'+(rows.length?(start+1)+'–'+(start+visible.length)+' / '+rows.length+' material':"0 material")+'</span><div class="actions"><button type="button" class="btn small" data-request-page="-1" '+(draft.page===0?'disabled':'')+'>Əvvəlki</button><span>'+(draft.page+1)+' / '+pages+'</span><button type="button" class="btn small" data-request-page="1" '+(draft.page===pages-1?'disabled':'')+'>Sonrakı</button></div></div>';
+}
+function requestPickerMarkup(draft=requestDraft){
+  const categories=[...new Set(draft.materials.map(m=>m.category).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"az"));
+  return '<div class="request-picker-filters"><label class="field">Kateqoriya<select data-request-category><option value="">Hamısı</option>'+categories.map(c=>'<option value="'+esc(c)+'" '+(c===draft.category?'selected':'')+'>'+esc(c)+'</option>').join("")+'</select></label><label class="field">Material axtarışı<span class="request-search">'+icon("search")+'<input type="search" data-request-search placeholder="Material adı və ya kodu" value="'+esc(draft.query)+'" autocomplete="off"></span></label></div>'+
+    '<div class="request-selection"><div class="request-view-tabs"><button type="button" data-request-view="all" class="btn small primary" aria-pressed="true">Hamısı</button><button type="button" data-request-view="selected" class="btn small" aria-pressed="false">Seçilənlər (0)</button></div><span data-request-count aria-live="polite">0 / '+REQUEST_MAX_LINES+' seçilib</span></div><div id="request-picker-results">'+requestPickerResults(draft)+'</div>';
+}
+function refreshRequestPicker(renderRows=true){
+  const picker=content.querySelector("#request-picker");
+  if(!picker)return;
+  if(renderRows)picker.querySelector("#request-picker-results").innerHTML=requestPickerResults();
+  picker.querySelector("[data-request-count]").textContent=requestDraft.selected.size+" / "+REQUEST_MAX_LINES+" seçilib";
+  const all=picker.querySelector('[data-request-view="all"]'),selected=picker.querySelector('[data-request-view="selected"]');
+  selected.textContent="Seçilənlər ("+requestDraft.selected.size+")";
+  for(const [el,active] of [[all,!requestDraft.selectedOnly],[selected,requestDraft.selectedOnly]]){
+    el.setAttribute("aria-pressed",String(active));el.classList.toggle("primary",active);
+  }
+  picker.querySelector("[data-request-category]").disabled=requestDraft.selectedOnly;
+  picker.querySelector("[data-request-search]").disabled=requestDraft.selectedOnly;
+}
+function requestSelect(id,checked,draft=requestDraft){
+  if(!draft.materials.some(m=>m.id===id))return false;
+  if(!checked){draft.selected.delete(id);return true;}
+  if(draft.selected.has(id))return true;
+  if(draft.selected.size>=REQUEST_MAX_LINES)return false;
+  draft.selected.set(id,"");return true;
+}
+function requestPayload(draft=requestDraft){
+  if(!draft.project_id)throw new Error("Layihəni seçin.");
+  if(!draft.selected.size)throw new Error("Ən azı bir material seçin.");
+  return [...draft.selected].map(([id,quantity])=>{
+    const m=draft.materials.find(m=>m.id===id),amount=Number(quantity);
+    if(!m||!Number.isFinite(amount)||amount<=0||amount>1e9||!/^(?:\d+(?:\.\d{0,3})?|\.\d{1,3})$/.test(quantity))
+      throw new Error((m?.name??"Material")+": düzgün miqdar daxil edin (maksimum 3 onluq rəqəm).");
+    return {material_id:id,quantity};
+  });
 }
 function requestForm() {
   if(!projects().length||!state.materials.length){toast("Əvvəl layihə və material əlavə edin.");return;}
-  openModal("Yeni tələbnamə",select("Layihə","project_id",projectOptions(),true,selectedProject())+'<div class="notice">Çatışmayan materiallar avtomatik olaraq təchizatçının panelində görünəcək.</div><div class="line-list" id="request-lines">'+requestLine()+'</div>'+button("Material əlavə et","line.add","plus","outline")+textArea(),async (values,form)=>{
-    const lines=[...form.querySelectorAll(".line-input")].map(r=>({material_id:r.querySelector("[name=material_id]").value,quantity:r.querySelector("[name=quantity]").value}));
+  requestDraft=newRequestDraft(selectedProject());
+  openModal("Yeni tələbnamə",select("Layihə","project_id",projectOptions(),true,selectedProject())+'<div class="notice">Çatışmayan materiallar avtomatik olaraq təchizatçının panelində görünəcək.</div><div id="request-picker" class="request-picker">'+requestPickerMarkup()+'</div>'+textArea(),async values=>{
+    if(String(values.project_id)!==requestDraft.project_id)throw new Error("Layihəni yenidən seçin.");
+    const lines=requestPayload();
     const result=await perform("request.add",{project_id:values.project_id,note:values.note,lines});section="requests";selectedRequest=result.id;search="";onlyShort=false;return result;
   },"Tələbnaməni göndər");
 }
@@ -612,17 +670,55 @@ document.addEventListener("change",e=>{
     content.querySelector("#issue-lines").innerHTML=issueLine(content.querySelector('[name="project_id"]').value,e.target.value);
   }
   if(e.target.name==="project_id"&&dialog.open){
-    const issueLines=content.querySelector("#issue-lines"),requestLines=content.querySelector("#request-lines");
+    const issueLines=content.querySelector("#issue-lines"),picker=content.querySelector("#request-picker");
     if(issueLines){issueLines.innerHTML=issueLine(e.target.value);content.querySelector("#issue-request").innerHTML=issueRequestSelect(e.target.value);}
-    if(requestLines)requestLines.innerHTML=requestLine(e.target.value);
+    if(picker&&requestDraft.project_id!==e.target.value){
+      if(requestDraft.selected.size&&!window.confirm("Layihəni dəyişdikdə seçilmiş materiallar silinəcək. Davam edək?")){e.target.value=requestDraft.project_id;return;}
+      requestDraft=newRequestDraft(e.target.value);picker.innerHTML=requestPickerMarkup();
+    }
   }
 });
 content.addEventListener("change",e=>{
+  if(e.target.matches("[data-request-category]")){
+    requestDraft.category=e.target.value;requestDraft.page=0;refreshRequestPicker();
+  }
+  if(e.target.matches("[data-request-check]")){
+    const id=Number(e.target.dataset.requestCheck);
+    if(!requestSelect(id,e.target.checked)){e.target.checked=false;toast("Bir tələbnamədə maksimum "+REQUEST_MAX_LINES+" material seçilə bilər.");return;}
+    const checked=e.target.checked;
+    if(requestDraft.selectedOnly&&!checked){
+      refreshRequestPicker();content.querySelector('[data-request-view="selected"]').focus();
+    }else{
+      const qty=content.querySelector('[data-request-qty="'+id+'"]');
+      qty.disabled=!checked;
+      if(!checked)qty.value="";
+      e.target.closest("tr").classList.toggle("selected",checked);
+      refreshRequestPicker(false);
+      if(checked)qty.focus();
+    }
+  }
   if(e.target.matches("[data-supply-all]"))for(const check of content.querySelectorAll("[data-supply-check]"))check.checked=e.target.checked;
   if(e.target.matches("[data-supply-check],[data-supply-all]"))refreshSupplySelection();
 });
 content.addEventListener("input",e=>{
+  if(e.target.matches("[data-request-search]")){
+    requestDraft.query=e.target.value;requestDraft.page=0;refreshRequestPicker();
+  }
+  if(e.target.matches("[data-request-qty]")){
+    const id=Number(e.target.dataset.requestQty);
+    if(requestDraft.selected.has(id))requestDraft.selected.set(id,e.target.value);
+  }
   if(e.target.matches("[data-supply-qty],[data-supply-price]"))refreshSupplySelection();
+});
+content.addEventListener("keydown",e=>{
+  if(e.key==="Enter"&&e.target.matches("[data-request-search]"))e.preventDefault();
+});
+content.addEventListener("click",e=>{
+  const target=e.target.closest("button[data-request-page],button[data-request-view]");
+  if(!target||!content.querySelector("#request-picker"))return;
+  if(target.dataset.requestView){requestDraft.selectedOnly=target.dataset.requestView==="selected";requestDraft.page=0;}
+  else requestDraft.page+=Number(target.dataset.requestPage);
+  refreshRequestPicker();
 });
 app.addEventListener("input",e=>{
   if(!e.target.matches("[data-search]"))return;
@@ -681,8 +777,6 @@ document.addEventListener("click",async e=>{
     if(action==="template"){downloadCsv("materiallar-sablon.csv",[["code","name","category","unit","minimum"],["MAT-001","Sement","Tikinti","kisə","20"]]);return;}
     if(action==="project.add"){if(!allowed("admin"))return;addForm(action,"Yeni layihə",field("Layihə adı","name")+field("Ünvan","address","text","",false));return;}
     if(action==="request.add"){requestForm();return;}
-    if(action==="line.add"){const list=document.querySelector("#request-lines");if(list.children.length<200)list.insertAdjacentHTML("beforeend",requestLine(content.querySelector('[name="project_id"]').value));return;}
-    if(action==="line.remove"){if(document.querySelector("#request-lines").children.length>1)target.closest(".line-input").remove();return;}
     if(action==="request.complete"){
       openModal("Tələbnaməni tamamla",'<div class="notice">Materialların layihədə mövcud və ya bu tələbnamə üzrə podratçıya təhvil verilmiş olduğunu təsdiqləyin. Faktiki istifadə ayrıca qeyd edilir.</div>',async()=>perform(action,{request_id:Number(id)}),"Təsdiqlə");return;
     }

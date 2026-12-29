@@ -87,6 +87,58 @@ assert.match(els["#modal-content"].innerHTML,/Tələbnaməni göndər/);
 assert.match(els["#modal-content"].innerHTML,/Rozetka/);
 assert.doesNotMatch(els["#modal-content"].innerHTML,/Kabel/);
 assert.doesNotMatch(els["#modal-content"].innerHTML,/name="contractor_id"/);
+assert.match(els["#modal-content"].innerHTML,/data-request-category/);
+assert.match(els["#modal-content"].innerHTML,/data-request-search/);
+assert.match(els["#modal-content"].innerHTML,/Hamısı/);
+assert.match(els["#modal-content"].innerHTML,/data-request-qty="1"[^>]*disabled/);
+assert.equal(run('requestSelect(1,true)'),true);
+run('requestDraft.selected.set(1,"12.5");requestDraft.query="MAT-003"');
+assert.equal(run('requestPickerRows().length'),1);
+assert.equal(run('requestPickerRows()[0].id'),3);
+assert.equal(run('requestSelect(3,true)'),true);
+run('requestDraft.selected.set(3,"5");requestDraft.category="Tikinti";requestDraft.query=""');
+assert.equal(run('requestPickerRows().length'),1);
+assert.match(run('requestPickerResults()'),/data-request-qty="1"[^>]*value="12.5"/);
+assert.equal(run('requestDraft.selected.size'),2);
+run('requestDraft.selectedOnly=true');
+assert.equal(run('requestPickerRows().length'),2);
+assert.equal(run('requestSelect(2,true)'),false); // another project
+assert.equal(run('requestSelect(1,true)'),true); // no duplicate, preserved qty
+assert.equal(run('requestDraft.selected.get(1)'),"12.5");
+assert.deepEqual(JSON.parse(run('JSON.stringify(requestPayload())')),[{material_id:1,quantity:"12.5"},{material_id:3,quantity:"5"}]);
+run('requestDraft.selected.set(3,"")');
+assert.throws(()=>run('requestPayload()'),/Rozetka/);
+run('requestDraft.selected.set(3,"1.0005")');
+assert.throws(()=>run('requestPayload()'),/Rozetka/);
+run('requestDraft.selected.set(3,"5")');
+assert.equal(run('newRequestDraft(2).selected.size'),0);
+assert.equal(run('newRequestDraft(2).materials[0].name'),"Kabel");
+run(`
+  for(let i=100;i<2100;i++){
+    state.materials.push({id:i,code:"TEST-"+i,name:"Çeşid "+i,category:i%2?"Elektrik":"Tikinti",unit:"ədəd"});
+    state.project_materials.push({project_id:1,material_id:i});
+  }
+  requestDraft=newRequestDraft(1);
+`);
+assert.equal(run('requestPickerRows().length'),2002);
+assert.equal((run('requestPickerResults()').match(/data-request-check=/g)||[]).length,50);
+run('requestDraft.page=40');
+assert.equal((run('requestPickerResults()').match(/data-request-check=/g)||[]).length,2);
+run('requestDraft.query="cesid 2099";requestDraft.page=0');
+assert.equal(run('requestPickerRows()[0].id'),2099);
+assert.equal(run('requestPickerRows().length'),1);
+assert.equal(run('requestSelect(2099,true)'),true);
+run('requestDraft.selected.set(2099,"7");requestDraft.query="TEST-100";requestDraft.category="Tikinti"');
+assert.equal(run('requestPickerRows()[0].id'),100);
+assert.equal(run('requestSelect(100,true)'),true);
+run('requestDraft.selected.set(100,"2");requestDraft.selectedOnly=true');
+assert.deepEqual(JSON.parse(run('JSON.stringify(requestPickerRows().map(m=>m.id).sort((a,b)=>a-b))')),[100,2099]);
+run('for(let i=101;i<299;i++)requestSelect(i,true)');
+assert.equal(run('requestDraft.selected.size'),200);
+assert.equal(run('requestSelect(299,true)'),false);
+assert.equal(run('requestSelect(100,false)'),true);
+assert.equal(run('requestSelect(299,true)'),true);
+run('state.materials=state.materials.filter(m=>m.id<100);state.project_materials=state.project_materials.filter(m=>m.material_id<100)');
 run('contractorIssueForm(1,1)');
 assert.match(els["#modal-content"].innerHTML,/name="contractor_id" required/);
 assert.match(els["#modal-content"].innerHTML,/Sement/);
@@ -168,7 +220,7 @@ let payload;
 ctx.fetch=async (path,options)=>{
   assert.equal(path,"/api/action");
   payload=JSON.parse(options.body);
-  return {ok:true,json:async()=>({batch_id:99,order_ids:[99]})};
+  return {ok:true,json:async()=>({id:99,batch_id:99,order_ids:[99]})};
 };
 run('state.user.role="procurement";supplyForm(state.requests[0])');
 Promise.resolve(run('modalSubmit({choose_1:"on",qty_1:"25",price_1:"3.75",send_status:"shipped",supplier:"Test",expected_date:"2027-01-05",reference:"INV",note:"Partial shipment"})')).then(()=>{
@@ -176,5 +228,11 @@ Promise.resolve(run('modalSubmit({choose_1:"on",qty_1:"25",price_1:"3.75",send_s
   assert.equal(payload.request_id,1);
   assert.equal(payload.send_now,true);
   assert.deepEqual(payload.lines,[{line_id:1,quantity:"25",unit_price:"3.75"}]);
-  console.log("UI smoke test passed: manager and procurement menus, catalog, requisition dispatch selection, price, submitted payload, receipt, exports and role controls.");
+  run('state.user.role="warehouse_manager";stockLocation=1;requestForm();requestSelect(1,true);requestDraft.selected.set(1,"12.5");requestDraft.query="MAT-003";requestSelect(3,true);requestDraft.selected.set(3,"5")');
+  return run('modalSubmit({project_id:"1",note:"Two materials"})');
+}).then(()=>{
+  assert.equal(payload.action,"request.add");
+  assert.equal(payload.project_id,"1");
+  assert.deepEqual(payload.lines,[{material_id:1,quantity:"12.5"},{material_id:3,quantity:"5"}]);
+  console.log("UI smoke test passed: requisition category/search, 2000-material catalog, pagination, persistent selections, payload, role controls and procurement/receipt workflow.");
 }).catch(error=>{console.error(error);process.exitCode=1;});

@@ -23,3 +23,26 @@ dialog:has(.supply-select){width:min(1040px,calc(100% - 26px))}
 .supply-total strong{font-size:16px;color:#006d64}
 .dispatch-group+.dispatch-group{border-top:3px solid var(--line)}
 .dispatch-note{padding:12px 20px;color:var(--muted);font-size:13px;background:#f8fafb}
+
+dialog:has(.request-picker){width:min(1040px,calc(100% - 26px))}
+.request-picker{border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.request-picker-filters{display:grid;grid-template-columns:minmax(140px,1fr) minmax(0,2fr);gap:12px;padding:14px}
+.request-search{position:relative;display:block}
+.request-search .icon{position:absolute;left:11px;top:50%;transform:translateY(-50%);color:var(--muted);width:19px;height:19px;pointer-events:none}
+.request-search input{padding-left:39px}
+.request-selection,.request-pager{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding:11px 14px;background:#f6f9fb;color:var(--muted);font-size:13px}
+.request-selection{border-top:1px solid var(--line)}
+.request-selection [data-request-count]{font-weight:750;color:#006d64}
+.request-view-tabs{display:flex;gap:6px}
+.request-result-scroll{max-height:clamp(180px,35vh,420px);overflow:auto}
+.request-result-scroll thead{position:sticky;top:0;z-index:1}
+.request-result-scroll th,.request-result-scroll td{padding:10px 12px}
+.request-result-scroll td:nth-child(2){min-width:175px;white-space:normal;overflow-wrap:anywhere}
+.request-result-scroll td:nth-child(2) small{line-height:1.4}
+.request-result-scroll input[type=checkbox]{width:20px;height:20px;accent-color:var(--teal);cursor:pointer;vertical-align:middle}
+.request-result-scroll input[type=number]{width:110px;padding:9px 10px;border:1px solid #b8c9d5;border-radius:7px;color:#142131;background:#fff}
+.request-result-scroll input:disabled{background:#eef2f5;color:var(--muted);opacity:.7}
+.request-result-scroll tr.selected{background:#e8f7f2}
+.request-pager{border-top:1px solid var(--line)}
+.request-picker .empty{padding:28px 14px}
+@media(max-width:600px){.request-picker-filters{grid-template-columns:1fr;gap:9px;padding:10px}.request-result-scroll th,.request-result-scroll td{padding:8px}.request-result-scroll td:nth-child(2){min-width:135px}.request-result-scroll input[type=number]{width:84px}.request-selection,.request-pager{padding:10px}.request-pager .actions{gap:6px}dialog:has(.request-picker) .modal-body{padding:14px}}
