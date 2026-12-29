@@ -198,7 +198,7 @@ class Handler(BaseHTTPRequestHandler):
                 except (ValueError,TypeError,binascii.Error):
                     raise store.DomainError("Fayl düzgün deyil.")
                 rows=import_rows(store.label(body.get("filename"),"Fayl adı",200),data)
-                result=store.atomic(db,lambda:store.material_import(db,user,rows))
+                result=store.atomic(db,lambda:store.material_import(db,user,rows,body.get("project_id")))
                 self.send_payload(200,result)
             else:
                 raise store.DomainError("Səhifə tapılmadı.",404)

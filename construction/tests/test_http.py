@@ -1,3 +1,4 @@
+import base64
 import http.cookiejar
 import json
 import tempfile
@@ -47,33 +48,39 @@ class HttpTests(unittest.TestCase):
                 call("/api/action",{"action":"project.add","name":"Forbidden"},expect=403)
                 def action(kind,**values):return call("/api/action",{"action":kind,**values},csrf)
                 pid=action("project.add",name="A",address="Baku")["id"]
-                mid=action("material.add",code="ELE-KAB",name="Cable",category="Electric",unit="m",minimum=10)["id"]
-                action("receipt",material_id=mid,quantity=50,reference="TEST")
+                bpid=action("project.add",name="B",address="Baku")["id"]
+                s=call("/api/state")
+                self.assertEqual([p["kind"] for p in s["locations"]],["project","project"])
+                call("/api/action",{"action":"material.add","code":"NONE","name":"No project","unit":"m"},csrf,expect=400)
+                mid=action("material.add",project_id=pid,code="ELE-KAB",name="Cable",category="Electric",unit="m",minimum=10,stock=30)["id"]
+                data=base64.b64encode(b"code,name,category,unit,minimum,stock\nELE-KAB,Cable,Electric,m,10,50\n").decode()
+                call("/api/import",{"filename":"materials.csv","data":data,"project_id":bpid},csrf)
                 rid=action("request.add",project_id=pid,lines=[{"material_id":mid,"quantity":80}])["id"]
                 s=call("/api/state")
-                self.assertEqual(s["requests"][0]["status"],"approved")
-                self.assertEqual(s["shortages"][0]["to_order"],30000)
-                line=s["requests"][0]["lines"][0]
-                self.assertEqual(line["delivered"],0)
-                sid=action("request.dispatch",request_id=rid,lines=[{"line_id":line["id"],"quantity":50}])["shipment_id"]
+                self.assertEqual(s["requests"][0]["mode"],"project")
+                self.assertEqual(s["requests"][0]["lines"][0]["ready"],30000)
+                self.assertEqual(s["shortages"][0]["project_id"],pid)
+                self.assertEqual(s["shortages"][0]["to_order"],50000)
+                sid=action("transfer",source_id=bpid,destination_id=pid,material_id=mid,quantity=20)["shipment_id"]
                 s=call("/api/state")
-                self.assertEqual(s["requests"][0]["status"],"partial")
-                self.assertEqual({x["location_id"]:x["quantity"] for x in s["stocks"]},{1:0})
                 self.assertEqual(s["shipments"][0]["status"],"in_transit")
+                self.assertEqual(s["shortages"][0]["to_order"],30000)
                 shipline=s["shipments"][0]["lines"][0]["id"]
-                action("shipment.receive",shipment_id=sid,lines=[{"line_id":shipline,"quantity":30}])
+                action("shipment.receive",shipment_id=sid,lines=[{"line_id":shipline,"quantity":10}])
                 s=call("/api/state")
                 self.assertEqual(s["shipments"][0]["status"],"partial")
-                self.assertEqual({x["location_id"]:x["quantity"] for x in s["stocks"]},{1:0,pid:30000})
-                action("shipment.report",shipment_id=sid,note="20 still missing")
-                action("shipment.receive",shipment_id=sid,lines=[{"line_id":shipline,"quantity":20}])
-                s=call("/api/state")
-                self.assertEqual({x["location_id"]:x["quantity"] for x in s["stocks"]},{1:0,pid:50000})
-                order=action("purchase.add",material_id=mid,quantity=30,supplier="Test supplier")["id"]
+                self.assertEqual(s["requests"][0]["lines"][0]["ready"],40000)
+                action("shipment.report",shipment_id=sid,note="10 still missing")
+                action("shipment.receive",shipment_id=sid,lines=[{"line_id":shipline,"quantity":10}])
+                order=action("purchase.add",project_id=pid,material_id=mid,quantity=30,supplier="Test supplier")["id"]
                 action("purchase.receive",purchase_id=order,quantity=30,reference="INV")
                 s=call("/api/state")
                 self.assertEqual(s["purchase_orders"][0]["status"],"completed")
                 self.assertEqual(s["shortages"],[])
+                self.assertEqual({x["location_id"]:x["quantity"] for x in s["stocks"] if x["material_id"]==mid},{pid:80000,bpid:30000})
+                self.assertEqual(s["requests"][0]["lines"][0]["ready"],80000)
+                action("request.complete",request_id=rid)
+                self.assertEqual(call("/api/state")["requests"][0]["status"],"completed")
                 call("/api/logout",{},csrf)
                 call("/api/state",expect=401)
             finally:
