@@ -37,10 +37,8 @@ class WarehouseTests(unittest.TestCase):
         self.receipt()
         rid=self.request(120)
         self.assertEqual(store.balance(self.db,1,self.m),100000)
-        with self.assertRaises(store.DomainError):
-            self.send(rid,40)
-        self.do("request.approve",request_id=rid)
-        self.assertEqual(store.balance(self.db,1,self.m),100000)
+        self.assertEqual(store.exists(self.db,"requests",rid)["status"],"approved")
+        self.assertIsNone(store.exists(self.db,"requests",rid)["reviewed_by"])
         self.send(rid,100)
         self.assertEqual(store.balance(self.db,1,self.m),0)
         self.assertEqual(store.balance(self.db,self.a,self.m),100000)
@@ -62,7 +60,6 @@ class WarehouseTests(unittest.TestCase):
         self.receipt(100)
         self.receipt(1,self.other)
         rid=self.do("request.add",project_id=self.a,lines=[{"material_id":self.m,"quantity":10},{"material_id":self.other,"quantity":10}])["id"]
-        self.do("request.approve",request_id=rid)
         lines=self.db.execute("SELECT * FROM request_lines WHERE request_id=? ORDER BY id",(rid,)).fetchall()
         with self.assertRaises(store.DomainError):
             self.do("request.dispatch",request_id=rid,lines=[{"line_id":l["id"],"quantity":10} for l in lines])
@@ -71,8 +68,10 @@ class WarehouseTests(unittest.TestCase):
         self.assertEqual(self.line(rid)["delivered"],0)
     def test_permissions_and_scope(self):
         engineer=self.new_user("engineer",self.a)
-        manager=self.new_user("project_manager",self.b)
+        manager=self.new_user("warehouse_manager")
         director=self.new_user("director")
+        with self.assertRaises(store.DomainError):
+            self.new_user("project_manager",self.b)
         with self.assertRaises(store.DomainError):
             self.do("receipt",user=engineer,material_id=self.m,quantity=1,reference="x")
         with self.assertRaises(store.DomainError):
@@ -84,7 +83,51 @@ class WarehouseTests(unittest.TestCase):
             self.do("material.add",user=director,code="NEW",name="New",unit="kg")
         other=self.request(pid=self.b)
         self.assertEqual([r["id"] for r in store.state(self.db,engineer)["requests"]],[rid])
-        self.assertEqual([r["id"] for r in store.state(self.db,manager)["requests"]],[other])
+        self.assertEqual([r["id"] for r in store.state(self.db,manager)["requests"]],[other,rid])
+        self.receipt(1)
+        self.do("request.dispatch",user=manager,request_id=rid,lines=[{"line_id":self.line(rid)["id"],"quantity":1}])
+        self.assertEqual(store.balance(self.db,self.a,self.m),1000)
+        self.assertNotIn("password",store.state(self.db,engineer)["user"])
+    def test_direct_requests_and_legacy_migration(self):
+        rid=self.request()
+        self.db.execute("UPDATE requests SET status='pending' WHERE id=?",(rid,))
+        store.init_db(self.db)
+        self.assertEqual(store.exists(self.db,"requests",rid)["status"],"approved")
+        self.assertEqual(set(store.state(self.db,self.admin)["assignable_roles"]),{"admin","engineer","warehouse_manager","procurement","director"})
+    def test_procurement_shortage_and_receipt(self):
+        procurement=self.new_user("procurement")
+        warehouse=self.new_user("warehouse_manager")
+        engineer=self.new_user("engineer",self.a)
+        self.receipt(100)
+        self.request(80,self.a)
+        self.request(80,self.b)
+        summary=store.state(self.db,procurement)["shortages"][0]
+        self.assertEqual((summary["required"],summary["stock"],summary["shortage"],summary["to_order"]),(160000,100000,60000,60000))
+        self.assertEqual(store.state(self.db,engineer)["shortages"],[])
+        self.assertEqual(store.state(self.db,engineer)["purchase_orders"],[])
+        order=self.do("purchase.add",user=procurement,material_id=self.m,quantity=60,supplier="Test supplier")["id"]
+        summary=store.state(self.db,procurement)["shortages"][0]
+        self.assertEqual((summary["ordered"],summary["to_order"]),(60000,0))
+        self.assertEqual(store.balance(self.db,1,self.m),100000)
+        with self.assertRaises(store.DomainError):
+            self.do("purchase.receive",user=procurement,purchase_id=order,quantity=10,reference="INV")
+        self.do("purchase.receive",user=warehouse,purchase_id=order,quantity=20,reference="INV")
+        self.assertEqual(store.balance(self.db,1,self.m),120000)
+        self.assertEqual(store.exists(self.db,"purchase_orders",order)["status"],"partial")
+        with self.assertRaises(store.DomainError):
+            self.do("purchase.receive",user=warehouse,purchase_id=order,quantity=45,reference="INV2")
+        self.do("purchase.receive",user=warehouse,purchase_id=order,quantity=40,reference="INV2")
+        self.assertEqual(store.balance(self.db,1,self.m),160000)
+        self.assertEqual(store.exists(self.db,"purchase_orders",order)["status"],"completed")
+        self.assertEqual(store.state(self.db,procurement)["shortages"],[])
+    def test_purchase_cancel_keeps_received_stock(self):
+        order=self.do("purchase.add",material_id=self.m,quantity=50,supplier="Test")["id"]
+        self.do("purchase.receive",purchase_id=order,quantity=20,reference="INV")
+        self.do("purchase.cancel",purchase_id=order)
+        self.assertEqual(store.balance(self.db,1,self.m),20000)
+        self.assertEqual(store.exists(self.db,"purchase_orders",order)["status"],"cancelled")
+        with self.assertRaises(store.DomainError):
+            self.do("purchase.receive",purchase_id=order,quantity=1,reference="INV")
     def test_invalid_and_duplicate(self):
         for bad in [0,-1,"NaN","1.0001","Infinity","1e9999"]:
             with self.assertRaises(store.DomainError):

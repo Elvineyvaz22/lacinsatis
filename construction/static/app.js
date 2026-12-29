@@ -9,7 +9,8 @@ const allowed = (...roles) => roles.includes(role());
 const warehouse = () => allowed("admin","warehouse_manager","warehouse_worker");
 const catalog = () => allowed("admin","warehouse_manager");
 const requester = () => allowed("admin","project_manager","engineer");
-const approver = () => allowed("admin","project_manager");
+const purchaser = () => allowed("admin","procurement");
+const supplyVisible = () => warehouse()||purchaser()||allowed("director");
 const material = id => state.materials.find(m=>m.id===Number(id));
 const locationName = id => state.locations.find(l=>l.id===Number(id))?.name || "—";
 const balance = (mid,lid=1) => state.stocks.find(s=>s.material_id===mid && s.location_id===lid)?.quantity || 0;
@@ -55,8 +56,10 @@ const numeric = (v,cls="") => cell(esc(n(v)),"num "+cls);
 const searchable = (str) => String(str).toLocaleLowerCase("az");
 const matches = (...strings) => !search||searchable(strings.join(" ")).includes(searchable(search));
 const searchBox = () => '<label class="search">'+icon("search")+'<input data-search aria-label="Axtar" placeholder="Axtar" value="'+esc(search)+'"></label>';
-const requestStatus = s => ({pending:["Təsdiq gözləyir","blue"],approved:["Təsdiqlənib","green"],partial:["Qismən göndərilib","amber"],completed:["Tamamlanıb","green"],rejected:["Rədd edilib","red"]})[s]||[s,""];
+const requestStatus = s => ({pending:["Anbara göndərilib","blue"],approved:["Anbara göndərilib","blue"],partial:["Qismən göndərilib","amber"],completed:["Tamamlanıb","green"],rejected:["Bağlanıb","red"]})[s]||[s,""];
 const statusBadge = s => badge(...requestStatus(s));
+const purchaseCode = id => "TS-"+String(id).padStart(5,"0");
+const purchaseStatus = s => ({ordered:["Sifariş edilib","blue"],partial:["Qismən qəbul edilib","amber"],completed:["Tam qəbul edilib","green"],cancelled:["Ləğv edilib","red"]})[s]||[s,""];
 const moveNames={receipt:"Mədaxil",dispatch:"Layihəyə çıxış",transfer:"Transfer",consumption:"İstifadə"};
 function stockStatus(m,quantity) {
   if(quantity===0) return ["Bitib","red"];
@@ -71,7 +74,15 @@ async function api(path,body) {
   if(!response.ok) {const err=new Error(data.error||"Xəta baş verdi.");err.status=response.status;throw err;}
   return data;
 }
-async function reload() {state=await api("/api/state");render();}
+async function reload() {
+  const initial=!state;
+  state=await api("/api/state");
+  if(initial) {
+    section=role()==="procurement"?"supply":role()==="engineer"||role()==="warehouse_manager"||role()==="warehouse_worker"?"requests":"overview";
+    selectedRequest=null;search="";onlyShort=false;stockLocation=1;
+  }
+  render();
+}
 function toast(message) {const el=document.querySelector("#toast");el.className="toast";el.textContent=message;clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.textContent="",3500);}
 function login(message="") {
   state=null;
@@ -85,14 +96,14 @@ function login(message="") {
 }
 const nav=[
  ["overview","İcmal","home"],["materials","Materiallar","box"],["projects","Layihələr","building"],
- ["requests","Tələbnamələr","list"],["movements","Anbar hərəkətləri","transfer"],["reports","Hesabatlar","chart"],["users","İstifadəçilər","users"]
+ ["requests","Tələbnamələr","list"],["supply","Təchizat","box"],["movements","Anbar hərəkətləri","transfer"],["reports","Hesabatlar","chart"],["users","İstifadəçilər","users"]
 ];
 function render() {
   if(!state)return;
   const active=nav.find(k=>k[0]===section)||nav[0];
   const req=state.requests.find(r=>r.id===selectedRequest);
   const initials=state.user.name.split(/\s+/).slice(0,2).map(x=>x[0]).join("").toUpperCase();
-  app.innerHTML='<div class="shell"><aside class="sidebar" id="sidebar"><div class="brand">'+icon("box")+' Anbar</div><nav class="nav">'+nav.filter(x=>x[0]!=="users"||allowed("admin")).map(([key,name,symbol])=>'<button class="'+(key===section?"active":"")+'" data-section="'+key+'">'+icon(symbol)+esc(name)+'</button>').join("")+'</nav><div class="sidebar-foot"><nav class="nav"><button data-action="logout">'+icon("logout")+' Çıxış</button></nav></div></aside><main class="main"><header class="topbar"><div class="crumb"><button class="btn small mobile" data-action="menu" aria-label="Menyu">'+icon("menu")+'</button><span>'+esc(active[1])+'</span>'+(section==="requests"&&req?'<span>/</span><b>'+code(req.id)+'</b>':"")+'</div><div class="profile"><div class="avatar">'+esc(initials)+'</div><div class="profile-name"><strong>'+esc(state.user.name)+'</strong><span class="role">'+esc(state.roles[role()])+'</span></div></div></header><div class="page" id="page">'+pageHtml()+'</div></main></div>';
+  app.innerHTML='<div class="shell"><aside class="sidebar" id="sidebar"><div class="brand">'+icon("box")+' Anbar</div><nav class="nav">'+nav.filter(x=>(x[0]!=="users"||allowed("admin"))&&(x[0]!=="supply"||supplyVisible())).map(([key,name,symbol])=>'<button class="'+(key===section?"active":"")+'" data-section="'+key+'">'+icon(symbol)+esc(name)+'</button>').join("")+'</nav><div class="sidebar-foot"><nav class="nav"><button data-action="logout">'+icon("logout")+' Çıxış</button></nav></div></aside><main class="main"><header class="topbar"><div class="crumb"><button class="btn small mobile" data-action="menu" aria-label="Menyu">'+icon("menu")+'</button><span>'+esc(active[1])+'</span>'+(section==="requests"&&req?'<span>/</span><b>'+code(req.id)+'</b>':"")+'</div><div class="profile">'+button("Yenilə","refresh","","small")+'<div class="avatar">'+esc(initials)+'</div><div class="profile-name"><strong>'+esc(state.user.name)+'</strong><span class="role">'+esc(state.roles[role()])+'</span></div></div></header><div class="page" id="page">'+pageHtml()+'</div></main></div>';
 }
 function go(name,requestId=null) {
   section=name;selectedRequest=requestId;search="";onlyShort=false;render();
@@ -101,6 +112,7 @@ function pageHtml() {
   if(section==="materials")return materialsPage();
   if(section==="projects")return projectsPage();
   if(section==="requests")return selectedRequest ? requestDetail() : requestsPage();
+  if(section==="supply"&&supplyVisible())return supplyPage();
   if(section==="movements")return movementsPage();
   if(section==="reports")return reportsPage();
   if(section==="users"&&allowed("admin"))return usersPage();
@@ -109,7 +121,7 @@ function pageHtml() {
 function overviewPage() {
   const low=state.materials.filter(m=>balance(m.id)>0&&balance(m.id)<=m.minimum);
   const out=state.materials.filter(m=>balance(m.id)===0);
-  const pending=state.requests.filter(r=>r.status==="pending");
+  const pending=state.requests.filter(r=>["approved","partial"].includes(r.status));
   return title("İcmal","Mərkəzi anbar və tikinti layihələrinin vəziyyəti",requester()?button("Yeni tələbnamə","request.add","plus","primary"):"")+
     stats(stat("Material çeşidi",state.materials.length,"box"),stat("Aktiv layihələr",projects().length,"building","green"),stat("Az qalanlar",low.length,"clock","amber"),stat("Stokda yoxdur",out.length,"cross","red"))+
     card('<h2>Diqqət tələb edən materiallar</h2>'+button("Materiallara bax","show.materials","arrow","small"),stockTable([...out,...low],1,true))+
@@ -144,8 +156,8 @@ function requestsTable(requests) {
   ])));
 }
 function requestsPage() {
-  return title("Tələbnamələr","Layihələr üzrə material tələbatı",requester()?button("Yeni tələbnamə","request.add","plus","primary"):"")+
-    stats(stat("Hamısı",state.requests.length,"list"),stat("Təsdiqlənib",state.requests.filter(r=>r.status==="approved").length,"check","green"),stat("Təsdiq gözləyir",state.requests.filter(r=>r.status==="pending").length,"clock","amber"),stat("Qismən göndərilib",state.requests.filter(r=>r.status==="partial").length,"transfer","red"))+
+  return title("Tələbnamələr","Layihələrdən birbaşa mərkəzi anbara göndərilən tələbnamələr",requester()?button("Yeni tələbnamə","request.add","plus","primary"):"")+
+    stats(stat("Hamısı",state.requests.length,"list"),stat("Tamamlanıb",state.requests.filter(r=>r.status==="completed").length,"check","green"),stat("Göndəriş gözləyir",state.requests.filter(r=>r.status==="approved").length,"clock","amber"),stat("Qismən göndərilib",state.requests.filter(r=>r.status==="partial").length,"transfer","red"))+
     card('<h2>Tələbnamələr</h2>'+searchBox(),requestsTable(state.requests.filter(r=>matches(code(r.id),r.project_name,r.creator,requestStatus(r.status)[0]))));
 }
 function readiness(req) {
@@ -166,13 +178,34 @@ function requestDetail() {
   const rows=shown.map(l=>row([
     cell('<strong>'+esc(l.m.name)+'</strong><small>SKU: '+esc(l.m.code)+' · '+esc(l.m.unit)+'</small>'),numeric(l.quantity),numeric(l.delivered),numeric(l.stock),numeric(l.send),l.short?numeric(l.short,"short"):cell("—","num"),cell(badge(l.status,l.color))
   ],"row-"+l.color));
-  let action=button("Geri","show.requests","back");
-  if(approver()&&req.status==="pending")action+=button("Rədd et","request.reject","cross","danger")+button("Təsdiqlə","request.approve","check","primary");
+  const action=button("Geri","show.requests","back");
   const summary='<div class="summary"><div class="warning '+(totalShort?"":"good")+'">'+icon(totalShort?"alert":"check")+esc(totalShort?totalShort+" material çeşidi çatışmır":"Çatışmayan material yoxdur")+'</div>'+ (canDispatch?button(totalReady+" materialı göndər","request.dispatch","arrow","primary"):'<span class="tag">'+esc(requestStatus(req.status)[0])+'</span>')+'</div>';
   return title("Tələbnamənin yoxlanması","Mərkəzi anbar · "+code(req.id)+" · "+req.project_name,action)+
    stats(stat("Material çeşidi",data.length,"box"),stat("Tam hazır / təhvil",ready.length,"check","green"),stat("Qismən hazır",partial.length,"clock","amber"),stat("Stokda yoxdur",out.length,"cross","red"))+
    card('<div class="tabs"><button class="tab '+(!onlyShort?"active":"")+'" data-action="filter.all">Hamısı ('+data.length+')</button><button class="tab '+(onlyShort?"active":"")+'" data-action="filter.short">Çatışmayanlar ('+totalShort+')</button></div>'+searchBox(),table(["Material","#Tələb","#Göndərilib","#Qalıq","#Göndərilə bilər","#Çatışmır","Status"],rows),summary)+
-   card('<h2>Tələbnamə məlumatı</h2>'+statusBadge(req.status),'<div class="card-body grid-two"><div><p class="tag">Yaradan · '+esc(date(req.created_at))+'</p><strong>'+esc(req.creator)+'</strong></div><div><p class="tag">Təsdiqləyən · '+esc(date(req.reviewed_at))+'</p><strong>'+esc(req.reviewer||"—")+'</strong></div><div><p class="tag">Qeyd</p>'+esc(req.note||"—")+'</div><div><p class="tag">Təsdiq / rədd qeydi</p>'+esc(req.review_note||"—")+'</div></div>');
+   card('<h2>Tələbnamə məlumatı</h2>'+statusBadge(req.status),'<div class="card-body grid-two"><div><p class="tag">Anbara göndərən · '+esc(date(req.created_at))+'</p><strong>'+esc(req.creator)+'</strong></div><div><p class="tag">Qeyd</p>'+esc(req.note||"—")+'</div></div>');
+}
+function supplyPage() {
+  const shortage=state.shortages||[], orders=state.purchase_orders||[];
+  const unassigned=shortage.filter(s=>s.to_order>0);
+  const open=orders.filter(o=>["ordered","partial"].includes(o.status));
+  const completed=orders.filter(o=>o.status==="completed");
+  const shortagesTable=table(["Material","#Qalan tələb","#Mərkəzi qalıq","#Çatışmır","#Sifarişdə","#Alınmalıdır",...(purchaser()?["Əməliyyat"]:[])],shortage.filter(s=>matches(s.material_name,s.code)).map(s=>row([
+    cell('<strong>'+esc(s.material_name)+'</strong><small>'+esc(s.code)+' · '+esc(s.unit)+' · '+s.request_count+' tələbnamə</small>'),
+    numeric(s.required),numeric(s.stock),numeric(s.shortage,"short"),numeric(s.ordered),numeric(s.to_order,s.to_order?"short":""),
+    ...(purchaser()?[cell(s.to_order?button("Sifariş et","purchase.add:"+s.material_id,"plus","small primary"):badge("Sifarişdə","green"))]:[])
+  ],s.to_order?"row-amber":"row-green")));
+  const ordersTable=table(["Sifariş","Material","Təchizatçı","#Miqdar","#Qəbul","#Qalan","Status","Tarix","Əməliyyat"],orders.map(o=>row([
+    cell('<strong>'+purchaseCode(o.id)+'</strong><small>'+esc(o.reference||"—")+'</small>'),
+    cell('<strong>'+esc(o.material_name)+'</strong><small>'+esc(o.code)+' · '+esc(o.unit)+'</small>'),cell(esc(o.supplier)),
+    numeric(o.quantity),numeric(o.received),numeric(o.status==="cancelled"?0:o.quantity-o.received),
+    cell(badge(...purchaseStatus(o.status))),cell(esc(date(o.created_at))),
+    cell(open.includes(o)?(warehouse()?button("Mədaxil","purchase.receive:"+o.id,"plus","small primary"):"")+(purchaser()?button("Ləğv et","purchase.cancel:"+o.id,"","small danger"):""):"—")
+  ])));
+  return title("Təchizat","Tələbnamələrdən avtomatik hesablanan material çatışmazlığı",purchaser()?button("Satınalma yarat","purchase.add","plus","primary"):"")+
+    stats(stat("Çatışmayan çeşid",shortage.length,"alert","red"),stat("Alınmalıdır",unassigned.length,"clock","amber"),stat("Açıq sifarişlər",open.length,"transfer"),stat("Tam qəbul",completed.length,"check","green"))+
+    card('<h2>Satınalma tələbatı</h2>'+searchBox(),shortagesTable)+
+    card('<h2>Satınalma sifarişləri</h2>',ordersTable);
 }
 function movementTable(items) {
   return table(["Tarix","Əməliyyat","Material","Miqdar","Haradan","Haraya","Məsul şəxs","Sənəd"],items.map(m=>row([
@@ -228,7 +261,7 @@ function requestForm() {
   openModal("Yeni tələbnamə",select("Layihə","project_id",projectOptions(),true,projects().length===1?projects()[0].id:"")+'<div class="line-list" id="request-lines">'+requestLine()+'</div>'+button("Material əlavə et","line.add","plus","outline")+textArea(),async (values,form)=>{
     const lines=[...form.querySelectorAll(".line-input")].map(r=>({material_id:r.querySelector("[name=material_id]").value,quantity:r.querySelector("[name=quantity]").value}));
     const result=await perform("request.add",{project_id:values.project_id,note:values.note,lines});section="requests";selectedRequest=result.id;search="";onlyShort=false;return result;
-  },"Tələbnamə yarat");
+  },"Anbara göndər");
 }
 function dispatchForm() {
   const req=state.requests.find(r=>r.id===selectedRequest);
@@ -244,7 +277,7 @@ function downloadCsv(filename,records) {
   const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function userForm() {
-  openModal("İstifadəçi əlavə et",field("Ad soyad","name")+field("İstifadəçi adı","username")+field("Şifrə (ən az 12 simvol)","password","password","",true,'minlength="12" autocomplete="new-password"')+select("Rol","role",Object.entries(state.roles))+'<div id="project-choice" hidden>'+select("Layihə","project_id",projectOptions(),false)+'</div>',async values=>perform("user.add",values));
+  openModal("İstifadəçi əlavə et",field("Ad soyad","name")+field("İstifadəçi adı","username")+field("Şifrə (ən az 12 simvol)","password","password","",true,'minlength="12" autocomplete="new-password"')+select("Rol","role",Object.entries(state.assignable_roles||state.roles))+'<div id="project-choice" hidden>'+select("Layihə","project_id",projectOptions(),false)+'</div>',async values=>perform("user.add",values));
 }
 document.addEventListener("change",e=>{
   if(e.target.id==="stock-location"){stockLocation=Number(e.target.value);render();}
@@ -270,6 +303,7 @@ document.addEventListener("click",async e=>{
   try{
     if(action==="menu"){document.querySelector("#sidebar").classList.toggle("open");return;}
     if(action==="logout"){await api("/api/logout",{});login();return;}
+    if(action==="refresh"){await reload();return;}
     if(action==="modal.close"){if(!busy)dialog.close();return;}
     if(action==="show.materials"){stockLocation=1;go("materials");return;}
     if(action==="show.requests"){go("requests");return;}
@@ -284,8 +318,18 @@ document.addEventListener("click",async e=>{
     if(action==="request.add"){requestForm();return;}
     if(action==="line.add"){const list=document.querySelector("#request-lines");if(list.children.length<200)list.insertAdjacentHTML("beforeend",requestLine());return;}
     if(action==="line.remove"){if(document.querySelector("#request-lines").children.length>1)target.closest(".line-input").remove();return;}
-    if(action==="request.approve"||action==="request.reject"){openModal(action==="request.approve"?"Tələbnaməni təsdiqlə":"Tələbnaməni rədd et",textArea(),async v=>perform(action,{request_id:selectedRequest,note:v.note}),action==="request.approve"?"Təsdiqlə":"Rədd et");return;}
     if(action==="request.dispatch"){dispatchForm();return;}
+    if(action==="purchase.add"){
+      const selected=id?Number(id):"", shortage=(state.shortages||[]).find(s=>s.material_id===selected);
+      addForm(action,"Satınalma sifarişi",select("Material","material_id",matOptions(),true,selected)+quantityField("quantity",shortage?String(shortage.to_order/1000):"")+field("Təchizatçı","supplier")+field("Sifariş / faktura nömrəsi","reference","text","",false)+textArea());return;
+    }
+    if(action==="purchase.receive"){
+      const o=state.purchase_orders.find(p=>p.id===Number(id)),remaining=(o.quantity-o.received)/1000;
+      openModal("Mərkəzi anbara mədaxil · "+purchaseCode(o.id),'<div class="notice">'+esc(o.material_name+" · "+o.supplier+" · "+n(o.quantity-o.received)+" "+o.unit)+'</div>'+quantityField("quantity",String(remaining),remaining)+field("Təhvil sənədi","reference")+textArea(),async v=>perform(action,{...v,purchase_id:o.id}),"Mədaxili təsdiqlə");return;
+    }
+    if(action==="purchase.cancel"){
+      openModal("Satınalma sifarişini ləğv et",'<div class="notice">Qalan miqdar ləğv ediləcək. Əvvəllər qəbul edilmiş material anbar qalığında saxlanılır.</div>',async()=>perform(action,{purchase_id:Number(id)}),"Ləğv et");return;
+    }
     if(action==="receipt"){addForm(action,"Mərkəzi anbara mədaxil",select("Material","material_id",matOptions())+quantityField()+field("Təchizatçı / sənəd nömrəsi","reference")+textArea());return;}
     if(action==="transfer"||action==="consumption"){
       addForm(action,action==="transfer"?"Layihələrarası transfer":"Layihədə material istifadəsi",select("Mənbə layihə","source_id",projectOptions())+(action==="transfer"?select("Qəbul edən anbar / layihə","destination_id",state.locations.map(l=>[l.id,l.name])):"")+select("Material","material_id",matOptions())+quantityField()+field("Sənəd nömrəsi","reference","text","",false)+textArea());return;
@@ -297,3 +341,10 @@ document.addEventListener("click",async e=>{
 });
 dialog.addEventListener("cancel",e=>{if(busy)e.preventDefault();});
 reload().catch(err=>login(err.status!==401?err.message:""));
+setInterval(async ()=>{
+  if(!state||busy||dialog.open||document.visibilityState!=="visible"||document.activeElement?.matches("input,textarea,select"))return;
+  try{
+    const old=JSON.stringify(state),next=await api("/api/state");
+    if(!busy&&!dialog.open&&state&&JSON.stringify(next)!==old){state=next;render();}
+  }catch(err){if(err.status===401)login(err.message);}
+},20000);

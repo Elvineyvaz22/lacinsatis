@@ -50,14 +50,20 @@ class HttpTests(unittest.TestCase):
                 mid=action("material.add",code="ELE-KAB",name="Cable",category="Electric",unit="m",minimum=10)["id"]
                 action("receipt",material_id=mid,quantity=50,reference="TEST")
                 rid=action("request.add",project_id=pid,lines=[{"material_id":mid,"quantity":80}])["id"]
-                action("request.approve",request_id=rid)
                 s=call("/api/state")
+                self.assertEqual(s["requests"][0]["status"],"approved")
+                self.assertEqual(s["shortages"][0]["to_order"],30000)
                 line=s["requests"][0]["lines"][0]
                 self.assertEqual(line["delivered"],0)
                 action("request.dispatch",request_id=rid,lines=[{"line_id":line["id"],"quantity":50}])
                 s=call("/api/state")
                 self.assertEqual(s["requests"][0]["status"],"partial")
                 self.assertEqual({x["location_id"]:x["quantity"] for x in s["stocks"]},{1:0,pid:50000})
+                order=action("purchase.add",material_id=mid,quantity=30,supplier="Test supplier")["id"]
+                action("purchase.receive",purchase_id=order,quantity=30,reference="INV")
+                s=call("/api/state")
+                self.assertEqual(s["purchase_orders"][0]["status"],"completed")
+                self.assertEqual(s["shortages"],[])
                 call("/api/logout",{},csrf)
                 call("/api/state",expect=401)
             finally:

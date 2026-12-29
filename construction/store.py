@@ -8,13 +8,16 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 
 ROLES = {
-    "admin": "Administrator", "project_manager": "Layihə rəhbəri",
+    "admin": "Super Admin", "director": "Rəhbər",
     "engineer": "Sahə mühəndisi", "warehouse_manager": "Anbar müdiri",
-    "warehouse_worker": "Anbar işçisi", "procurement": "Təchizatçı üzrə məsul",
-    "director": "Rəhbər",
+    "procurement": "Təchizat üzrə məsul şəxs",
 }
+# Existing accounts retain their limited access, but these roles are no longer assignable.
+LEGACY_ROLES = {"project_manager": "Layihə rəhbəri (köhnə rol)", "warehouse_worker": "Anbar işçisi (köhnə rol)"}
 SCOPED = {"project_manager", "engineer"}
 WAREHOUSE = {"admin", "warehouse_manager", "warehouse_worker"}
+PROCUREMENT = {"admin", "procurement"}
+SUPPLY_VISIBLE = WAREHOUSE | PROCUREMENT | {"director"}
 CENTRAL = 1
 
 class DomainError(Exception):
@@ -121,6 +124,14 @@ CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY, actor_id INTEGER NOT NULL REFERENCES users(id),
     action TEXT NOT NULL, target TEXT NOT NULL, created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS purchase_orders (
+    id INTEGER PRIMARY KEY, material_id INTEGER NOT NULL REFERENCES materials(id),
+    quantity INTEGER NOT NULL CHECK(quantity>0),
+    received INTEGER NOT NULL DEFAULT 0 CHECK(received>=0 AND received<=quantity),
+    status TEXT NOT NULL CHECK(status IN ('ordered','partial','completed','cancelled')),
+    supplier TEXT NOT NULL, reference TEXT NOT NULL, note TEXT NOT NULL,
+    created_by INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS movements_locations ON movements(source_id,destination_id);
 CREATE INDEX IF NOT EXISTS request_lines_request ON request_lines(request_id);
 """
@@ -128,6 +139,9 @@ def init_db(db):
     db.execute("PRAGMA journal_mode = WAL")
     db.executescript(SCHEMA)
     db.execute("INSERT OR IGNORE INTO locations(id,name,kind,created_at) VALUES(1,'Mərkəzi anbar','central',?)", (now(),))
+    # The original schema uses 'approved' for dispatchable requests.
+    # No approval or stock reservation is required in the new workflow.
+    db.execute("UPDATE requests SET status='approved' WHERE status='pending'")
 
 def bootstrap(db, username, password, name="Sistem administratoru"):
     if db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
@@ -278,7 +292,7 @@ def execute(db,user, body):
         lines=body.get("lines")
         if not isinstance(lines,list) or not 1<=len(lines)<=200:
             raise DomainError("1–200 material seçilməlidir.")
-        number=db.execute("INSERT INTO requests(project_id,status,note,created_by,created_at) VALUES(?,'pending',?,?,?)",
+        number=db.execute("INSERT INTO requests(project_id,status,note,created_by,created_at) VALUES(?,'approved',?,?,?)",
             (pid,label(body.get("note",""),"Qeyd",500,False),user["id"],now())).lastrowid
         seen=set()
         for line in lines:
@@ -291,22 +305,11 @@ def execute(db,user, body):
             db.execute("INSERT INTO request_lines(request_id,material_id,quantity) VALUES(?,?,?)",(number,mid,qty(line.get("quantity"))))
         audit(db,user,action,number)
         return {"id":number}
-    if action in {"request.approve","request.reject"}:
-        require(user,{"admin","project_manager"})
-        req=exists(db,"requests",body.get("request_id"))
-        project_scope(user,req["project_id"])
-        if req["status"]!="pending":
-            raise DomainError("Tələbnamə artıq baxılıb.",409)
-        status="approved" if action=="request.approve" else "rejected"
-        db.execute("UPDATE requests SET status=?,reviewed_by=?,reviewed_at=?,review_note=? WHERE id=?",
-            (status,user["id"],now(),label(body.get("note",""),"Qeyd",500,False),req["id"]))
-        audit(db,user,action,req["id"])
-        return {}
     if action=="request.dispatch":
         require(user,WAREHOUSE)
         req=exists(db,"requests",body.get("request_id"))
         if req["status"] not in {"approved","partial"}:
-            raise DomainError("Tələbnamə təsdiqlənməlidir və tamamlanmamış olmalıdır.",409)
+            raise DomainError("Tələbnamə göndəriş üçün açıq deyil.",409)
         choices=body.get("lines")
         if not isinstance(choices,list) or not choices or len(choices)>200:
             raise DomainError("Göndəriləcək materialları seçin.")
@@ -330,6 +333,41 @@ def execute(db,user, body):
         unfinished=db.execute("SELECT 1 FROM request_lines WHERE request_id=? AND delivered<quantity",(req["id"],)).fetchone()
         db.execute("UPDATE requests SET status=? WHERE id=?",("partial" if unfinished else "completed",req["id"]))
         audit(db,user,action,req["id"])
+        return {}
+    if action=="purchase.add":
+        require(user,PROCUREMENT)
+        mid=exists(db,"materials",body.get("material_id"))["id"]
+        amount=qty(body.get("quantity"))
+        number=db.execute("""INSERT INTO purchase_orders(material_id,quantity,status,supplier,reference,note,created_by,created_at)
+            VALUES(?,?,'ordered',?,?,?,?,?)""",(mid,amount,label(body.get("supplier"),"Təchizatçı"),
+            label(body.get("reference",""),"Sənəd nömrəsi",100,False),
+            label(body.get("note",""),"Qeyd",500,False),user["id"],now())).lastrowid
+        audit(db,user,action,number)
+        return {"id":number}
+    if action=="purchase.receive":
+        require(user,WAREHOUSE)
+        order=exists(db,"purchase_orders",body.get("purchase_id"))
+        if order["status"] not in {"ordered","partial"}:
+            raise DomainError("Bu satınalma sifarişi artıq bağlıdır.",409)
+        amount=qty(body.get("quantity"))
+        remaining=order["quantity"]-order["received"]
+        if amount>remaining:
+            raise DomainError("Sifarişin qalan miqdarından artıq mədaxil mümkün deyil.",409)
+        reference=f"TS-{order['id']:05d} / {order['supplier']}"
+        document=label(body.get("reference"),"Təhvil sənədi",100)
+        movement(db,user,"receipt",order["material_id"],amount,None,CENTRAL,
+            reference+" / "+document,label(body.get("note",""),"Qeyd",500,False))
+        db.execute("UPDATE purchase_orders SET received=received+?,status=? WHERE id=?",
+            (amount,"completed" if amount==remaining else "partial",order["id"]))
+        audit(db,user,action,order["id"])
+        return {}
+    if action=="purchase.cancel":
+        require(user,PROCUREMENT)
+        order=exists(db,"purchase_orders",body.get("purchase_id"))
+        if order["status"] not in {"ordered","partial"}:
+            raise DomainError("Bu satınalma sifarişi artıq bağlıdır.",409)
+        db.execute("UPDATE purchase_orders SET status='cancelled' WHERE id=?",(order["id"],))
+        audit(db,user,action,order["id"])
         return {}
     raise DomainError("Naməlum əməliyyat.",404)
 
@@ -364,6 +402,34 @@ def state(db,user):
         s.name AS source, d.name AS destination FROM movements m JOIN materials mat ON m.material_id=mat.id
         JOIN users a ON m.actor_id=a.id LEFT JOIN locations s ON s.id=m.source_id LEFT JOIN locations d ON d.id=m.destination_id """
     movements=rows(movement_sql+("WHERE m.source_id=? OR m.destination_id=? " if scoped else "")+"ORDER BY m.id DESC",(pid,pid) if scoped else ())
-    return {"user":dict(user),"roles":ROLES,"locations":loc,"stocks":stock,"materials":rows("SELECT * FROM materials ORDER BY name"),
+    purchases=[]
+    shortages=[]
+    if user["role"] in SUPPLY_VISIBLE:
+        purchases=rows("""SELECT p.*,m.name AS material_name,m.code,m.unit,u.name AS creator
+          FROM purchase_orders p JOIN materials m ON m.id=p.material_id
+          JOIN users u ON u.id=p.created_by ORDER BY p.id DESC""")
+        # Aggregate all outstanding demand once, so the same central stock is
+        # not counted separately for every project. Open purchase balances
+        # offset the shortage, but are not stock until physically received.
+        shortages=rows("""WITH demand AS (
+          SELECT l.material_id,SUM(l.quantity-l.delivered) AS required,COUNT(DISTINCT r.id) AS request_count
+          FROM request_lines l JOIN requests r ON r.id=l.request_id
+          WHERE r.status IN ('approved','partial') AND l.quantity>l.delivered GROUP BY l.material_id
+        ), orders AS (
+          SELECT material_id,SUM(quantity-received) AS ordered FROM purchase_orders
+          WHERE status IN ('ordered','partial') GROUP BY material_id
+        )
+        SELECT m.id AS material_id,m.name AS material_name,m.code,m.unit,
+          d.required,d.request_count,COALESCE(s.quantity,0) AS stock,
+          MAX(d.required-COALESCE(s.quantity,0),0) AS shortage,
+          COALESCE(o.ordered,0) AS ordered,
+          MAX(d.required-COALESCE(s.quantity,0)-COALESCE(o.ordered,0),0) AS to_order
+        FROM demand d JOIN materials m ON m.id=d.material_id
+        LEFT JOIN stocks s ON s.material_id=d.material_id AND s.location_id=1
+        LEFT JOIN orders o ON o.material_id=d.material_id
+        WHERE d.required>COALESCE(s.quantity,0) ORDER BY m.name""")
+    public_user={key:user[key] for key in ("id","username","name","role","project_id","csrf") if key in user.keys()}
+    return {"user":public_user,"roles":{**ROLES,**LEGACY_ROLES},"assignable_roles":ROLES,"locations":loc,"stocks":stock,"materials":rows("SELECT * FROM materials ORDER BY name"),
             "requests":req,"movements":movements,
+            "purchase_orders":purchases,"shortages":shortages,
             "users":rows("SELECT id,username,name,role,project_id,active FROM users ORDER BY id") if user["role"]=="admin" else []}
