@@ -13,7 +13,7 @@ from collections import defaultdict, deque
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 import store
 
@@ -81,10 +81,66 @@ def import_rows(filename,data):
         rows.append(record)
     return rows
 
+def request_export(db,user,request_id):
+    store.require(user,store.SUPPLY_VISIBLE)
+    rid=store.ident(request_id)
+    data=store.state(db,user)
+    req=next((r for r in data["requests"] if r["id"]==rid),None)
+    if not req or req["mode"]!="project":
+        raise store.DomainError("Tələbnamə tapılmadı.",404)
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    wb=Workbook()
+    ws=wb.active
+    ws.title="Tələbnamə"
+    materials={m["id"]:m for m in data["materials"]}
+    stocks={(s["location_id"],s["material_id"]):s["quantity"] for s in data["stocks"]}
+    def add(sheet,values):
+        sheet.append(values)
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value,str):
+                cell.data_type="s"  # Never interpret a material name or note as a formula.
+    def finish(sheet,widths):
+        for cell in sheet[1]:
+            cell.font=Font(bold=True,color="FFFFFF")
+            cell.fill=PatternFill("solid",fgColor="007B72")
+        for i,width in enumerate(widths,1):
+            sheet.column_dimensions[get_column_letter(i)].width=width
+        sheet.freeze_panes="A2"
+        sheet.auto_filter.ref=sheet.dimensions
+    add(ws,["Tələbnamə","Layihə","Kod","Material","Vahid","Tələb","Layihə qalığı","Təmin olunub","Sifarişdə","Cəmi göndərilib","Yolda","Qəbul edilib","Alınmalıdır","Tələbdən qalan"])
+    for line in req["lines"]:
+        m=materials[line["material_id"]];p=line.get("procurement",{})
+        add(ws,[f"TL-{rid:05d}",req["project_name"],m["code"],m["name"],m["unit"],line["quantity"]/1000,
+                stocks.get((req["project_id"],m["id"]),0)/1000,line["ready"]/1000,p.get("ordered",0)/1000,
+                p.get("sent",0)/1000,p.get("in_transit",0)/1000,p.get("received",0)/1000,
+                p.get("to_order",0)/1000,(line["quantity"]-line["ready"])/1000])
+    finish(ws,[15,28,17,36,13,14,17,17,14,20,14,17,17,20])
+    history=wb.create_sheet("Satınalmalar")
+    add(history,["Sifariş","Göndəriş qrupu","Material","Vahid","Miqdar","Qəbul","Vahid qiyməti AZN","Cəmi AZN","Status","Satıcı","Göndərən","Göndərilib","Gözlənilir","Sənəd","Qeyd"])
+    statuses={"ordered":"Sifariş edilib","partial":"Qismən qəbul","completed":"Tam qəbul","cancelled":"Ləğv edilib"}
+    for o in data["purchase_orders"]:
+        if o["request_id"]!=rid:
+            continue
+        add(history,[f"TS-{o['id']:05d}",f"TG-{o['batch_id']:05d}" if o["batch_id"] else "",
+             o["material_name"],o["unit"],o["quantity"]/1000,o["received"]/1000,
+             o["unit_price"]/100 if o["unit_price"] is not None else None,
+             o["total_price"]/100 if o["total_price"] is not None else None,
+             "Yoldadır" if o["status"]=="ordered" and o["dispatched_at"] else statuses[o["status"]],
+             o["supplier"],o["dispatcher"] or o["creator"],o["dispatched_at"] or "",o["expected_date"] or "",o["reference"],o["note"]])
+        for c in (7,8):
+            history.cell(history.max_row,c).number_format="0.00"
+    finish(history,[16,19,35,12,14,14,21,17,21,26,25,26,17,22,35])
+    output=io.BytesIO()
+    wb.save(output)
+    wb.close()
+    return output.getvalue()
+
 class Handler(BaseHTTPRequestHandler):
     server_version="Anbar/0.1"
 
-    def send_payload(self, status, data, content_type="application/json; charset=utf-8",cookie=None):
+    def send_payload(self, status, data, content_type="application/json; charset=utf-8",cookie=None,attachment=None):
         if content_type.startswith("application/json"):
             data=json.dumps(data,ensure_ascii=False).encode()
         self.send_response(status)
@@ -99,6 +155,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Strict-Transport-Security","max-age=31536000")
         if cookie:
             self.send_header("Set-Cookie",cookie)
+        if attachment:
+            self.send_header("Content-Disposition",'attachment; filename="'+attachment+'"')
         self.end_headers()
         self.wfile.write(data)
 
@@ -134,6 +192,25 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path=="/health":
             self.send_payload(200,{"ok":True})
+            return
+        if path=="/api/request-export":
+            db=store.connect(DB_PATH)
+            try:
+                user=store.authenticate(db,self.token())
+                if not user:
+                    raise store.DomainError("Daxil olun.",401)
+                rid=store.ident(parse_qs(urlsplit(self.path).query).get("request_id",[None])[0])
+                db.execute("BEGIN")
+                content=request_export(db,user,rid)
+                db.commit()
+                self.send_payload(200,content,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",attachment=f"TL-{rid:05d}.xlsx")
+            except store.DomainError as exc:
+                self.send_payload(exc.status,{"error":str(exc)})
+            except Exception:
+                self.log_error("Request export failed")
+                self.send_payload(500,{"error":"Excel ixracı zamanı xəta baş verdi."})
+            finally:
+                db.close()
             return
         if path=="/api/state":
             db=store.connect(DB_PATH)

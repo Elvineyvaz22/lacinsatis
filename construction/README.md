@@ -39,6 +39,19 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
 - Təchizatçı hər layihə üzrə avtomatik çatışmazlığı görür. Həmin layihəyə
   yolda olan transfer və açıq satınalma sifarişləri yeni alınmalı miqdarı azaldır,
   amma faktiki qalıq yalnız qəbul zamanı artır.
+- Təchizatçı tələbnaməni açır, "Material seç və göndər" düyməsi ilə alınan
+  materialları işarələyir, hər sətirdə göndərilən miqdarı və AZN ilə vahid
+  qiymətini (2 onluq rəqəm) daxil edir. Bir cavabda bir neçə material seçilə
+  bilər. Alınıb yola salınan material "Yoldadır", hələ alınması sifariş edilən
+  material "Sifariş edilib" kimi görünür. Gözlənilən tarix, satıcı və sənəd
+  seçmə məlumatlardır. Qiymət və cəmi sifariş məbləği saxlanılır; ödəniş uçotu deyil.
+- Hər cavab ilkin tələbnaməyə bağlı ayrıca TG nömrəli qrupa yazılır. Anbar
+  müdiri eyni tələbnamədə tələb, faktiki qalıq, sifarişdə, cəmi göndərilib,
+  yolda, qəbul edilib və alınmalı miqdarları görür. Qalan tələb avtomatik açıq
+  qalır. Satınalmalar və transferlər başqa açıq tələbnamədə iki dəfə hesablanmır.
+  Anbar müdiri hər göndərişi tam və ya qismən qəbul edə bilər; göndərilməmiş
+  yeni satınalma qəbula açılmır. Yalnız faktiki qəbul edilən miqdar stok artırır.
+  Tələbnamə və ona bağlı satınalmalar Excel (.xlsx) formatında ixrac oluna bilər.
 - Satınalma sifarişi bir layihəyə bağlıdır. Anbar müdiri faktiki gələn materialı
   həmin layihəyə mədaxil edir. Başqa layihədə olan stok avtomatik sayılmır.
 - Layihələrarası transfer: mənbə qalığı göndəriş zamanı azalır, təyinat qalığı
@@ -64,8 +77,10 @@ Yeni hesablar üçün yalnız üç rol mövcuddur:
   podratçı şirkətləri, material təhvili/qaytarılması, layihədə material istifadəsi
   və əməliyyat tarixçəsi. Layihə və istifadəçi yaratmır; ümumi hesabatlar
   Super Admin panelində qalır.
-- Təchizatçı: çatışmazlıqları izləmək, satınalma sifarişləri yaratmaq/ləğv etmək;
-  materialın faktiki mədaxilini anbar müdiri qeyd edir.
+- Təchizatçı: İcmal, Tələbnamələr, Satınalmalar və Layihələr. Tələbnamələrə
+  qiymətli, qismən və ya tam göndəriş cavabı vermək, satınalma sifarişləri
+  yaratmaq/ləğv etmək, yola salmaq və Excel ixracı; layihə qalıqları və
+  material kataloqu yalnız baxış üçündür. Faktiki mədaxili anbar müdiri qeyd edir.
 
 Anbar müdürünün sol menyusunda beş əsas bölmə var:
 İcmal, Materiallar, Layihələr, Tələbnamələr və Podratçılar.
@@ -96,6 +111,9 @@ qəbul atomik tranzaksiya ilə bloklanır.
   keçir” ilə yeni tələbnaməyə köçürülür; köhnə faktiki qəbullar davam edə bilər.
 - Köhnə layihəsiz satınalmada ilk yeni qəbul zamanı layihə seçilməlidir.
   Əvvəl qəbul edilmiş miqdarın tarixi stok qeydləri dəyişdirilmir.
+- Mövcud satınalmalar saxlanılır. Köhnə alışlarda bilinməyən qiymətlər və
+  göndəriş tarixləri boş qalır, uydurulmur; əvvəlki sifarişlərin qəbulu
+  mümkündür. Yeni alışların qiyməti məcburidir.
 
 ## Test
 `python -m unittest discover -s tests -v`
@@ -105,6 +123,6 @@ qəbul atomik tranzaksiya ilə bloklanır.
 ## Növbəti mərhələ
 Göndəriş fərqinin araşdırılması/yekun bağlanması, sənəd əlavələri,
 istifadəçi redaktəsi
-və parol yeniləmə prosesi, qiymət/maliyyə modulu (tələb olunarsa), Excel
-hesabatlarının birbaşa XLSX ixracı və yerləşdirmə zamanı təhlükəsizlik auditi.
+və parol yeniləmə prosesi, ödəniş/maliyyə uçotu (tələb olunarsa), digər
+hesabatların XLSX ixracı və yerləşdirmə zamanı təhlükəsizlik auditi.
 Material şəkilləri nəzərdə tutulmur.

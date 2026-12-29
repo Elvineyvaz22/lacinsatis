@@ -1,4 +1,5 @@
 import base64
+import io
 import http.cookiejar
 import json
 import tempfile
@@ -35,7 +36,7 @@ class HttpTests(unittest.TestCase):
                         with client.open(req,timeout=5) as res: code=res.status;data=res.read()
                     except urllib.error.HTTPError as e: code=e.code;data=e.read()
                     self.assertEqual(code,expect,(path,code,data))
-                    return json.loads(data) if path.startswith("/api/") or path=="/health" else data
+                    return json.loads(data) if (path.startswith("/api/") or path=="/health") and not (path.startswith("/api/request-export?") and code==200) else data
                 self.assertTrue(call("/health")["ok"])
                 self.assertIn(b"Anbar",call("/"))
                 self.assertIn(b"requestDetail",call("/app.js"))
@@ -75,7 +76,7 @@ class HttpTests(unittest.TestCase):
                 self.assertEqual(s["requests"][0]["lines"][0]["ready"],40000)
                 action("shipment.report",shipment_id=sid,note="10 still missing")
                 action("shipment.receive",shipment_id=sid,lines=[{"line_id":shipline,"quantity":10}])
-                order=action("purchase.add",project_id=pid,material_id=mid,quantity=30,supplier="Test supplier")["id"]
+                order=action("purchase.add",project_id=pid,material_id=mid,quantity=30,supplier="Test supplier",unit_price="1.50",send_now=True)["id"]
                 action("purchase.receive",purchase_id=order,quantity=30,reference="INV")
                 s=call("/api/state")
                 self.assertEqual(s["purchase_orders"][0]["status"],"completed")
@@ -91,6 +92,33 @@ class HttpTests(unittest.TestCase):
                 lid=s["contractor_issues"][0]["lines"][0]["id"]
                 action("contractor.return",issue_id=iid,lines=[{"line_id":lid,"quantity":5}])
                 self.assertEqual(call("/api/state")["contractor_issues"][0]["lines"][0]["returned"],5000)
+                # A procurement response is linked to the original requisition.
+                action("user.add",username="buyer",name="Buyer",password="buyer-password-long",role="procurement")
+                action("user.add",username="manager",name="Manager",password="manager-password-long",role="warehouse_manager")
+                new=action("request.add",project_id=bpid,lines=[{"material_id":mid,"quantity":100}])["id"]
+                call("/api/logout",{},csrf)
+                call("/api/login",{"username":"buyer","password":"buyer-password-long"})
+                s=call("/api/state");csrf=s["user"]["csrf"]
+                line=next(r for r in s["requests"] if r["id"]==new)["lines"][0]
+                sent=action("request.supply",request_id=new,lines=[{"line_id":line["id"],"quantity":40,"unit_price":"1.25"}])
+                order=sent["order_ids"][0]
+                call("/api/action",{"action":"purchase.receive","purchase_id":order,"quantity":10,"reference":"X"},csrf,expect=403)
+                from openpyxl import load_workbook
+                wb=load_workbook(io.BytesIO(call("/api/request-export?request_id="+str(new))),data_only=True)
+                self.assertEqual(wb["Tələbnamə"]["J2"].value,40)
+                self.assertEqual(wb["Tələbnamə"]["M2"].value,30)
+                self.assertEqual(wb["Satınalmalar"]["G2"].value,1.25)
+                self.assertEqual(wb["Satınalmalar"]["H2"].value,50)
+                wb.close()
+                call("/api/logout",{},csrf)
+                call("/api/request-export?request_id="+str(new),expect=401)
+                call("/api/login",{"username":"manager","password":"manager-password-long"})
+                csrf=call("/api/state")["user"]["csrf"]
+                call("/api/action",{"action":"request.supply","request_id":new,"lines":[{"line_id":line["id"],"quantity":1,"unit_price":"1"}]},csrf,expect=403)
+                action("purchase.receive_batch",batch_id=sent["batch_id"],reference="INV-2",lines=[{"purchase_id":order,"quantity":15}])
+                s=call("/api/state")
+                line=next(r for r in s["requests"] if r["id"]==new)["lines"][0]
+                self.assertEqual((line["procurement"]["received"],line["procurement"]["in_transit"],line["procurement"]["to_order"]),(15000,25000,30000))
                 call("/api/logout",{},csrf)
                 call("/api/state",expect=401)
             finally:

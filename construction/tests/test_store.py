@@ -140,7 +140,7 @@ class ProjectTests(unittest.TestCase):
         buyer=self.new_user("procurement")
         manager=self.new_user("warehouse_manager")
         self.request(80,pid=self.a);self.request(60,pid=self.b)
-        order=self.do("purchase.add",user=buyer,project_id=self.b,material_id=self.m,quantity=60,supplier="Test")["id"]
+        order=self.do("purchase.add",user=buyer,project_id=self.b,material_id=self.m,quantity=60,supplier="Test",unit_price="1.25",send_now=True)["id"]
         self.assertEqual(self.shortages()[(self.a,self.m)]["to_order"],80000)
         self.assertEqual(self.shortages()[(self.b,self.m)]["to_order"],0)
         self.assertEqual(store.balance(self.db,self.b,self.m),0)
@@ -157,13 +157,92 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(self.current()["purchase_orders"][0]["project_name"],"B")
 
     def test_purchase_cancel_keeps_received_project_stock(self):
-        order=self.do("purchase.add",project_id=self.b,material_id=self.m,quantity=50,supplier="Test")["id"]
+        order=self.do("purchase.add",project_id=self.b,material_id=self.m,quantity=50,supplier="Test",unit_price="2",send_now=True)["id"]
         self.do("purchase.receive",purchase_id=order,quantity=20,reference="INV")
         self.do("purchase.cancel",purchase_id=order)
         self.assertEqual(store.balance(self.db,self.b,self.m),20000)
         self.assertEqual(store.exists(self.db,"purchase_orders",order)["status"],"cancelled")
         with self.assertRaises(store.DomainError):
             self.do("purchase.receive",purchase_id=order,quantity=1,reference="INV")
+
+    def test_procurement_reply_partial_dispatch_and_actual_receipt(self):
+        manager=self.new_user("warehouse_manager")
+        buyer=self.new_user("procurement")
+        rid=self.do("request.add",user=manager,project_id=self.a,lines=[
+            {"material_id":self.m,"quantity":500},{"material_id":self.other,"quantity":100}])["id"]
+        original=self.request_state(rid)
+        a,b=[l["id"] for l in original["lines"]]
+        def reply(lines,**kw):
+            return self.do("request.supply",user=buyer,request_id=rid,lines=lines,**kw)
+        def progress(user=manager):
+            r=next(r for r in self.current(user)["requests"] if r["id"]==rid)
+            return {l["id"]:l["procurement"] for l in r["lines"]}
+        selected=[{"line_id":a,"quantity":300,"unit_price":"2.50"},{"line_id":b,"quantity":40,"unit_price":"1.25"}]
+        with self.assertRaises(store.DomainError) as forbidden:
+            self.do("request.supply",user=manager,request_id=rid,lines=selected)
+        self.assertEqual(forbidden.exception.status,403)
+        with self.assertRaises(store.DomainError):
+            reply([selected[0],{**selected[1],"unit_price":""}])
+        self.assertEqual(self.current()["purchase_orders"],[])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM purchase_batches").fetchone()[0],0)
+        batch=reply(selected,expected_date="2027-01-05",note="First dispatch")
+        o1,o2=batch["order_ids"]
+        self.assertEqual(store.balance(self.db,self.a,self.m),0)
+        self.assertEqual(progress()[a],{"sent":300000,"received":0,"in_transit":300000,"ordered":0,"allocated":300000,"to_order":200000})
+        self.assertEqual(progress(buyer)[b]["to_order"],60000)
+        order=next(o for o in self.current(manager)["purchase_orders"] if o["id"]==o1)
+        self.assertEqual((order["request_id"],order["unit_price"],order["total_price"],order["batch_id"],order["expected_date"]),
+                         (rid,250,75000,batch["batch_id"],"2027-01-05"))
+        self.assertTrue(order["dispatched_at"])
+        self.assertEqual(self.shortages()[(self.a,self.m)]["in_transit"],300000)
+        # Stale/duplicate submission can't send another 300 when only 200 remains.
+        with self.assertRaises(store.DomainError) as stale:
+            reply([selected[0]])
+        self.assertEqual(stale.exception.status,409)
+        with self.assertRaises(store.DomainError) as forbidden:
+            self.do("purchase.receive",user=buyer,purchase_id=o1,quantity=100,reference="X")
+        self.assertEqual(forbidden.exception.status,403)
+        with self.assertRaises(store.DomainError):
+            self.do("purchase.receive_batch",user=manager,batch_id=batch["batch_id"],reference="X",lines=[
+                {"purchase_id":o1,"quantity":100},{"purchase_id":o2,"quantity":41}])
+        self.assertEqual(store.balance(self.db,self.a,self.m),0)
+        self.do("purchase.receive_batch",user=manager,batch_id=batch["batch_id"],reference="INV-1",lines=[
+            {"purchase_id":o1,"quantity":100},{"purchase_id":o2,"quantity":40}])
+        self.assertEqual(store.balance(self.db,self.a,self.m),100000)
+        self.assertEqual(store.balance(self.db,self.a,self.other),40000)
+        p=progress()[a]
+        self.assertEqual((p["sent"],p["received"],p["in_transit"],p["to_order"]),(300000,100000,200000,200000))
+        later=reply([{"line_id":a,"quantity":200,"unit_price":"2.75"}],send_now=False)
+        o3=later["order_ids"][0]
+        self.assertEqual(progress()[a]["ordered"],200000)
+        with self.assertRaises(store.DomainError):
+            self.do("purchase.receive",user=manager,purchase_id=o3,quantity=1,reference="X")
+        self.do("purchase.dispatch",user=buyer,purchase_id=o3)
+        self.assertEqual((progress()[a]["sent"],progress()[a]["in_transit"],progress()[a]["to_order"]),(500000,400000,0))
+        self.do("purchase.receive",user=manager,purchase_id=o1,quantity=200,reference="INV-2")
+        self.do("purchase.receive",user=manager,purchase_id=o3,quantity=200,reference="INV-3")
+        self.assertEqual(progress()[a]["received"],500000)
+        self.assertEqual(self.request_state(rid)["lines"][0]["ready"],500000)
+        self.assertEqual(progress()[b]["to_order"],60000)
+        self.assertEqual(len(self.current(manager)["purchase_orders"]),3)
+
+    def test_procurement_reserves_incoming_once_across_requests(self):
+        self.receipt(10)
+        first=self.request(80)
+        second=self.request(50)
+        l1=self.request_state(first)["lines"][0]["id"]
+        l2=self.request_state(second)["lines"][0]["id"]
+        order=self.do("request.supply",request_id=second,lines=[{"line_id":l2,"quantity":40,"unit_price":"1"}])["order_ids"][0]
+        self.assertEqual(self.request_state(first)["lines"][0]["procurement"]["to_order"],70000)
+        self.assertEqual(self.request_state(second)["lines"][0]["procurement"]["to_order"],10000)
+        with self.assertRaises(store.DomainError):
+            self.do("request.supply",request_id=first,lines=[{"line_id":l2,"quantity":1,"unit_price":"1"}])
+        self.do("purchase.add",project_id=self.a,material_id=self.m,quantity=30,unit_price="1",supplier="X")
+        self.assertEqual(self.request_state(first)["lines"][0]["procurement"]["to_order"],40000)
+        self.assertEqual(self.request_state(second)["lines"][0]["procurement"]["to_order"],10000)
+        self.do("purchase.cancel",purchase_id=order)
+        self.assertEqual(self.request_state(second)["lines"][0]["procurement"]["to_order"],50000)
+        self.assertEqual(self.shortages()[(self.a,self.m)]["to_order"],90000)
 
     def test_three_roles_permissions(self):
         manager=self.new_user("warehouse_manager")
@@ -349,8 +428,9 @@ class LegacyMigrationTests(unittest.TestCase):
                 old_schema=store.SCHEMA.replace(",\n    mode TEXT NOT NULL DEFAULT 'project' CHECK(mode IN ('project','legacy'))","")
                 old_schema=old_schema.replace("    project_id INTEGER REFERENCES locations(id),\n    quantity INTEGER NOT NULL CHECK(quantity>0),","    quantity INTEGER NOT NULL CHECK(quantity>0),")
                 old_schema=old_schema.replace("    received INTEGER NOT NULL DEFAULT 0 CHECK(received>=0 AND received<=delivered),\n","").replace("    shipment_id INTEGER REFERENCES shipments(id),\n","").replace("    contractor_issue_id INTEGER REFERENCES contractor_issues(id),\n","")
+                old_schema=old_schema.replace(",\n    request_line_id INTEGER REFERENCES request_lines(id),\n    batch_id INTEGER REFERENCES purchase_batches(id),\n    unit_price INTEGER CHECK(unit_price>=0), expected_date TEXT,\n    dispatched_at TEXT, dispatched_by INTEGER REFERENCES users(id)","")
                 import re
-                for table in ("project_materials","contractors","contractor_issues","contractor_issue_lines"):
+                for table in ("project_materials","contractors","contractor_issues","contractor_issue_lines","purchase_batches"):
                     old_schema=re.sub(r"CREATE TABLE IF NOT EXISTS "+table+r" \(.*?\n\);\n","",old_schema,flags=re.S)
                 old_schema=re.sub(r"CREATE INDEX IF NOT EXISTS contractor_[^\n]+\n","",old_schema)
                 db.executescript(old_schema)
@@ -383,6 +463,7 @@ class LegacyMigrationTests(unittest.TestCase):
                 self.assertEqual(db.execute("SELECT quantity FROM request_lines WHERE request_id=?",(new,)).fetchone()[0],14000)
                 self.assertEqual(store.exists(db,"requests",partial)["status"],"rejected")
                 self.assertEqual(store.exists(db,"purchase_orders",order)["project_id"],None)
+                self.assertIsNone(store.exists(db,"purchase_orders",order)["unit_price"])
                 do("purchase.receive",purchase_id=order,project_id=2,quantity=5,reference="INV")
                 self.assertEqual(store.balance(db,2,mid),15000)
                 self.assertEqual(store.balance(db,1,mid),5000)
