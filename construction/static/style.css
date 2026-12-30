@@ -60,11 +60,9 @@ dialog:has(.request-picker){width:min(1040px,calc(100% - 26px))}
 .plan-value{color:#142131}
 .plan-track{height:8px;width:112px;margin:6px auto 2px;background:#e7edf2;border-radius:20px;display:block;overflow:hidden}
 .plan-segment.used{fill:#098963}
-.plan-segment.issued{fill:#4289c7}
 .plan-segment.stock{fill:#e6ad3e}
 .plan-segment.missing{fill:#df6670}
 .plan-legend .used{background:#098963}
-.plan-legend .issued{background:#4289c7}
 .plan-legend .stock{background:#e6ad3e}
 .plan-legend .missing{background:#df6670}
 .plan-stock-value{color:#08763f}

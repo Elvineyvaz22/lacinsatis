@@ -240,9 +240,9 @@ function planProgress(m){
   const plan=m.planned_quantity;
   if(plan==null)return '<span class="tag">Plan qeyd edilməyib</span>';
   if(plan===0)return '<strong class="plan-value">0</strong>';
-  const used=m.used_quantity||0,issued=m.contractor_quantity||0,stock=m.stock_quantity||0;
+  const used=m.used_quantity||0,stock=m.stock_quantity||0;
   let remaining=plan;
-  const segments=[["used",used],["issued",issued],["stock",stock],["missing",m.to_bring||0]].map(([kind,value])=>{
+  const segments=[["used",used],["stock",stock],["missing",m.to_bring||0]].map(([kind,value])=>{
     const part=Math.min(remaining,Math.max(0,value)),offset=(plan-remaining)/plan*100;remaining-=part;
     return part?'<rect class="plan-segment '+kind+'" x="'+offset+'" width="'+(part/plan*100)+'" y="0" height="8"/>':"";
   }).join("");
@@ -262,7 +262,7 @@ function materialsPage() {
   const membership=new Map((state.project_materials||[]).filter(p=>p.project_id===current.id).map(p=>[p.material_id,p]));
   return title("Material kataloqu",current.name,actions)+
     card(projectFilter(projects())+'<span class="tag">'+items.length+' material</span>'+searchBox(),
-      '<div class="catalog-progress-table">'+table(["Material","Kateqoriya","Vahid","#Planlaşdırılan miqdar","#Daxil olub","#İstifadə olunub","#Podratçıya təhvil","#Faktiki qalıq","#Gətirilməli","#İstifadəsi qalan","#Minimum qalıq həddi",...(catalog()?["Əməliyyat"]:[])],list.map(m=>{
+      '<div class="catalog-progress-table">'+table(["Material","Kateqoriya","Vahid","#Planlaşdırılan miqdar","#Daxil olub","#İstifadə olunub","#O cümlədən podratçıya təhvil","#Faktiki qalıq","#Layihəyə gətirilməsi qalan","#İstifadəsi qalan","#Minimum qalıq həddi",...(catalog()?["Əməliyyat"]:[])],list.map(m=>{
         const p=membership.get(m.id)||{},q=balance(m.id,current.id);
         return row([
           cell('<strong>'+esc(m.name)+'</strong><small>'+esc(m.code)+'</small>'),cell(esc(m.category||"—")),cell(esc(m.unit)),cell(planProgress({...p,stock_quantity:q}),"num"),
@@ -270,7 +270,7 @@ function materialsPage() {
           cell(optionalQuantity(p.to_bring),"num "+(p.to_bring>0?"short":"")),cell(optionalQuantity(p.remaining_use),"num"),numeric(m.minimum),
           ...(catalog()?[cell('<div class="catalog-edit-actions">'+button("Plan","material.plan:"+current.id+","+m.id,"","small")+button("Hədd","material.minimum:"+m.id,"","small")+'</div>')]:[])
         ]);
-      }))+'</div>','<div class="card-body catalog-progress-foot"><div class="plan-legend"><span><i class="used"></i>İstifadə olunub</span><span><i class="issued"></i>Podratçıya təhvil (xalis)</span><span><i class="stock"></i>Faktiki qalıq</span><span><i class="missing"></i>Gətirilməli</span></div><div class="notice">Planlaşdırılan miqdar faktiki qalıq yaratmır. Gətirilməli miqdar layihənin təmin edilməyən planıdır (yolda olanlar da daxil). Podratçıya təhvil faktiki istifadə kimi hesablanmır. '+(manager()?"Faktiki gələn malları Tələbnamələr → Gözlənilən mallar bölməsindən qəbul edin.":"Faktiki qalıq yalnız material qəbulu və ya mədaxil zamanı artır.")+'</div></div>');
+      }))+'</div>','<div class="card-body catalog-progress-foot"><div class="plan-legend"><span><i class="used"></i>İstifadə olunub</span><span><i class="stock"></i>Faktiki qalıq</span><span><i class="missing"></i>Gətirilməsi qalan</span></div><div class="notice">Planlaşdırılan miqdar faktiki qalıq yaratmır. Gətirilməsi qalan = plan − istifadə − faktiki qalıq (yolda olanlar da daxil). Podratçıya təhvil avtomatik istifadəyə daxil edilir; geri qaytarılan miqdar istifadəni azaldır və qalığı artırır. '+(manager()?"Faktiki gələn malları Tələbnamələr → Gözlənilən mallar bölməsindən qəbul edin.":"Faktiki qalıq yalnız material qəbulu və ya mədaxil zamanı artır.")+'</div></div>');
 }
 function stockPage() {
   if(!state.locations.some(l=>l.id===stockLocation))stockLocation=projects()[0]?.id??state.locations[0]?.id??null;

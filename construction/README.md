@@ -32,11 +32,13 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
 - Planlaşdırılan miqdar hər layihə-material üçün ayrıca, seçimli göstəricidir.
   “Plan” düyməsi ilə sonradan dəyişdirilə bilər. Minimum qalıq həddi əvvəlki
   kimi ümumi aşağı-qalıq xəbərdarlığıdır; plan faktiki stok və tələbnamə yaratmır.
-  Kataloqda faktiki daxil olan, birbaşa istifadə olunan, podratçıya xalis təhvil,
-  faktiki qalıq, gətirilməli və istifadəsi qalan miqdar göstərilir.
-  Gətirilməli = maksimum(0, plan − istifadə − xalis podratçı təhvili − faktiki qalıq);
-  istifadəsi qalan = maksimum(0, plan − birbaşa istifadə). Yolda olan miqdar
-  yalnız faktiki qəbulda qalıq sayılır; podratçıya təhvil faktiki sərfiyyat deyil.
+  Kataloqda faktiki daxil olan, istifadə olunan (birbaşa istifadə + podratçıya
+  xalis təhvil), o cümlədən podratçıya təhvil, faktiki qalıq, gətirilməsi
+  qalan və istifadəsi qalan miqdar göstərilir.
+  Gətirilməsi qalan = maksimum(0, plan − istifadə − faktiki qalıq);
+  istifadəsi qalan = maksimum(0, plan − istifadə). Podratçıdan qaytarılma
+  istifadədən çıxılır və faktiki qalığı artırır; eyni təhvil iki dəfə sayılmır.
+  Yolda olan miqdar yalnız faktiki qəbulda qalıq sayılır.
   Köhnə materialların planı təyin edilməyib; mövcud qalıqlar dəyişmir.
 - Excel/CSV: material adı və ölçü vahidi vacibdir; kod, kateqoriya, planlaşdırılan
   miqdar və minimum qalıq həddi seçimlidir. İngiliscə

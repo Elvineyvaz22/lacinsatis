@@ -943,7 +943,8 @@ def project_material_progress(db,pid=None,scoped=False):
           GROUP BY i.project_id,l.material_id
         )
         SELECT pm.*,COALESCE(a.amount,0) AS received_quantity,
-          COALESCE(u.amount,0) AS used_quantity,COALESCE(i.amount,0) AS contractor_quantity,
+          COALESCE(u.amount,0)+COALESCE(i.amount,0) AS used_quantity,
+          COALESCE(i.amount,0) AS contractor_quantity,
           COALESCE(s.quantity,0) AS stock_quantity
         FROM project_materials pm
         LEFT JOIN arrivals a ON a.project_id=pm.project_id AND a.material_id=pm.material_id
@@ -953,8 +954,9 @@ def project_material_progress(db,pid=None,scoped=False):
         """+(" WHERE pm.project_id=?" if scoped else ""),(pid,) if scoped else ())]
     for item in data:
         plan=item["planned_quantity"]
-        # Net handover is allocated to the project, not confirmed consumption.
-        item["to_bring"]=None if plan is None else max(0,plan-item["used_quantity"]-item["contractor_quantity"]-item["stock_quantity"])
+        # Net contractor handover counts as use, already included in used_quantity.
+        # A return reverses that use without changing cumulative arrivals.
+        item["to_bring"]=None if plan is None else max(0,plan-item["used_quantity"]-item["stock_quantity"])
         item["remaining_use"]=None if plan is None else max(0,plan-item["used_quantity"])
     return data
 

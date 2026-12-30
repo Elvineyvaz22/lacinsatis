@@ -116,11 +116,12 @@ class ProjectTests(unittest.TestCase):
         cid=self.do("contractor.add",user=manager,name="Plan contractor")["id"]
         iid=self.do("contractor.issue",user=manager,project_id=self.a,contractor_id=cid,receiver="Receiver",lines=[{"material_id":mid,"quantity":500}])["id"]
         p=progress()
-        self.assertEqual((p["used_quantity"],p["contractor_quantity"],p["stock_quantity"],p["to_bring"]),(1000000,500000,1400000,2100000))
+        self.assertEqual((p["used_quantity"],p["contractor_quantity"],p["stock_quantity"],p["to_bring"]),(1500000,500000,1400000,2100000))
+        self.assertEqual(p["remaining_use"],3500000)
         lid=self.db.execute("SELECT id FROM contractor_issue_lines WHERE issue_id=?",(iid,)).fetchone()[0]
         self.do("contractor.return",user=manager,issue_id=iid,lines=[{"line_id":lid,"quantity":200}])
         p=progress()
-        self.assertEqual((p["received_quantity"],p["used_quantity"],p["contractor_quantity"],p["stock_quantity"],p["to_bring"],p["remaining_use"]),(3000000,1000000,300000,1600000,2100000,4000000))
+        self.assertEqual((p["received_quantity"],p["used_quantity"],p["contractor_quantity"],p["stock_quantity"],p["to_bring"],p["remaining_use"]),(3000000,1300000,300000,1600000,2100000,3700000))
         self.do("material.plan",user=manager,project_id=self.a,material_id=mid,planned_quantity="6000")
         self.assertEqual(progress()["to_bring"],3100000)
         self.assertEqual(progress(self.b)["planned_quantity"],7000000)
@@ -135,6 +136,26 @@ class ProjectTests(unittest.TestCase):
         self.assertIsNone(progress()["planned_quantity"])
         self.assertIsNone(progress()["to_bring"])
         self.assertEqual(progress()["stock_quantity"],1600000)
+
+    def test_plan_counts_contractor_delivery_and_reverses_returns(self):
+        manager=self.new_user("warehouse_manager")
+        self.do("material.plan",user=manager,project_id=self.a,material_id=self.m,planned_quantity=3000)
+        self.receipt(200)
+        def progress():
+            p=next(x for x in self.current(manager)["project_materials"] if x["project_id"]==self.a and x["material_id"]==self.m)
+            return tuple(p[k] for k in ("received_quantity","used_quantity","contractor_quantity","stock_quantity","to_bring","remaining_use"))
+        self.assertEqual(progress(),(200000,0,0,200000,2800000,3000000))
+        c=self.do("contractor.add",user=manager,name="Abadlıq")["id"]
+        request=self.request(200,user=manager)
+        issue=self.do("contractor.issue",user=manager,project_id=self.a,contractor_id=c,request_id=request,lines=[{"material_id":self.m,"quantity":50}])["id"]
+        self.assertEqual(progress(),(200000,50000,50000,150000,2800000,2950000))
+        line=self.db.execute("SELECT id FROM contractor_issue_lines WHERE issue_id=?",(issue,)).fetchone()[0]
+        self.do("contractor.return",user=manager,issue_id=issue,lines=[{"line_id":line,"quantity":10}])
+        self.assertEqual(progress(),(200000,40000,40000,160000,2800000,2960000))
+        self.do("contractor.return",user=manager,issue_id=issue,lines=[{"line_id":line,"quantity":40}])
+        self.assertEqual(progress(),(200000,0,0,200000,2800000,3000000))
+        self.do("consumption",user=manager,source_id=self.a,material_id=self.m,quantity=20)
+        self.assertEqual(progress(),(200000,20000,0,180000,2800000,2980000))
 
     def test_planned_quantity_import_and_existing_catalog_migration(self):
         self.receipt(20)
