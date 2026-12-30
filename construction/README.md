@@ -71,6 +71,13 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
   Təhvil sənədinin nömrəsi və qeyd məcburi deyil. Qəbul edən istifadəçi və
   qəbul tarixi avtomatik tarixçəyə yazılır.
   Tələbnamə və ona bağlı satınalmalar Excel (.xlsx) formatında ixrac oluna bilər.
+- Satınalmalar / Gözlənilən mallar bölməsində “Satınalma hesabatı” düyməsi var.
+  Layihə, kateqoriya, material adı/kodu, dəqiq material, status və tarixə görə
+  filtr tətbiq olunur (göndəriş tarixi, göndərilməyibsə sifariş tarixi; Bakı
+  vaxtı). Material üzrə cəmi və sifariş tarixçəsi yalnız seçilmiş sətirlərdən
+  hesablanır. Çap / PDF brauzerin çap pəncərəsini açır; Excel ixracı eyni
+  seçilmiş sifarişləri saxlayır. Müxtəlif ölçü vahidləri birləşdirilmir.
+  Ləğv olunmuş sifarişlərin qəbul edilməmiş hissəsi məbləğə daxil edilmir.
 - Satınalma sifarişi bir layihəyə bağlıdır. Anbar müdiri faktiki gələn materialı
   həmin layihəyə mədaxil edir. Başqa layihədə olan stok avtomatik sayılmır.
 - Layihələrarası transfer: mənbə qalığı göndəriş zamanı azalır, təyinat qalığı

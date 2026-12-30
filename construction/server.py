@@ -140,6 +140,95 @@ def request_export(db,user,request_id):
     wb.close()
     return output.getvalue()
 
+def purchase_report_export(db,user,order_ids):
+    """Export exactly the authorized order rows selected in the report."""
+    store.require(user,store.SUPPLY_VISIBLE)
+    if not isinstance(order_ids,list) or not 1<=len(order_ids)<=50000:
+        raise store.DomainError("Hesabat üçün 1–50000 sifariş sətri seçin.")
+    ids=[store.ident(value) for value in order_ids]
+    if len(set(ids))!=len(ids):
+        raise store.DomainError("Təkrarlanan sifariş sətri.")
+    data=store.state(db,user)
+    available={o["id"]:o for o in data["purchase_orders"]}
+    if any(i not in available for i in ids):
+        raise store.DomainError("Sifariş tapılmadı və ya hesabat yenilənməlidir.",404)
+    orders=[available[i] for i in ids]
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    from datetime import datetime, timezone, timedelta
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    try:
+        baku=ZoneInfo("Asia/Baku")
+    except ZoneInfoNotFoundError:
+        baku=timezone(timedelta(hours=4))  # Current Azerbaijani local time on slim containers.
+    wb=Workbook()
+    summary=wb.active
+    summary.title="Material üzrə cəmi"
+    details=wb.create_sheet("Satınalma tarixçəsi")
+    def add(sheet,values):
+        sheet.append(values)
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value,str):
+                cell.data_type="s"
+    def finish(sheet,widths):
+        for cell in sheet[1]:
+            cell.font=Font(bold=True,color="FFFFFF")
+            cell.fill=PatternFill("solid",fgColor="007B72")
+        for i,width in enumerate(widths,1):
+            sheet.column_dimensions[get_column_letter(i)].width=width
+        sheet.freeze_panes="A2"
+        sheet.auto_filter.ref=sheet.dimensions
+        sheet.sheet_properties.pageSetUpPr.fitToPage=True
+        sheet.page_setup.orientation="landscape"
+        sheet.page_setup.fitToWidth=1
+        sheet.page_setup.fitToHeight=0
+        sheet.print_title_rows="1:1"
+    def local_date(value):
+        if not value:
+            return ""
+        return datetime.fromisoformat(value.replace("Z","+00:00")).astimezone(baku).strftime("%Y-%m-%d %H:%M")
+    add(summary,["Material","Kod","Vahid","Sifariş edilib","Göndərilib","Qəbul edilib","Yoldadır","Ləğv edilən qalıq","Məlum məbləğ (AZN)","Qiymətsiz sətir sayı"])
+    add(details,["Sifariş","Tələbnamə","Layihə","Material","Kod","Vahid","Sifariş miqdarı","Göndərilib","Qəbul edilib","Yoldadır","Ləğv edilən qalıq","Vahid qiyməti (AZN)","Cəmi (AZN)","Status","Göndərən","Satıcı","Sifariş tarixi","Göndəriş tarixi","Sənəd","Qeyd"])
+    statuses={"ordered":"Sifariş edilib","partial":"Qismən qəbul edilib","completed":"Tam qəbul edilib","cancelled":"Ləğv edilib"}
+    groups={}
+    for o in orders:
+        cancelled=o["status"]=="cancelled"
+        sent=o["quantity"] if o["dispatched_at"] else o["received"]
+        transit=0 if cancelled else max(sent-o["received"],0)
+        cancelled_left=o["quantity"]-o["received"] if cancelled else 0
+        cost=(0 if not o["received"] else o["received_price"]) if cancelled else o["total_price"]
+        g=groups.setdefault(o["material_id"],{"name":o["material_name"],"code":o["code"],"unit":o["unit"],"values":[0]*5,"cost":0,"unknown":0})
+        amounts=[o["quantity"],sent,o["received"],transit,cancelled_left]
+        g["values"]=[a+b for a,b in zip(g["values"],amounts)]
+        if cost is None:
+            g["unknown"]+=1
+        else:
+            g["cost"]+=cost
+        add(details,[f"TS-{o['id']:05d}",f"TL-{o['request_id']:05d}" if o["request_id"] else "",o["project_name"] or "Köhnə sifariş",
+             o["material_name"],o["code"],o["unit"],*(q/1000 for q in amounts),
+             o["unit_price"]/100 if o["unit_price"] is not None else None,cost/100 if cost is not None else None,
+             "Yoldadır" if o["status"]=="ordered" and o["dispatched_at"] else statuses[o["status"]],
+             o["dispatcher"] or o["creator"],o["supplier"],local_date(o["created_at"]),local_date(o["dispatched_at"]),o["reference"],o["note"]])
+        for c in (12,13):
+            details.cell(details.max_row,c).number_format="0.00"
+    for g in sorted(groups.values(),key=lambda x:x["name"].casefold()):
+        add(summary,[g["name"],g["code"],g["unit"],*(q/1000 for q in g["values"]),g["cost"]/100,g["unknown"]])
+        summary.cell(summary.max_row,9).number_format="0.00"
+    finish(summary,[36,17,12,17,17,17,17,21,24,22])
+    finish(details,[16,16,25,32,18,10,17,17,17,14,21,22,19,22,25,25,22,22,22,35])
+    notes=wb.create_sheet("İzah")
+    add(notes,["Hesabatın izahı"])
+    add(notes,["Yalnız paneldə filtrdən keçən sifarişlər daxildir."])
+    add(notes,["Göndərilib — göndəriş tarixçəsi; faktiki qəbul ayrıca göstərilir."])
+    add(notes,["Ləğv edilibsə, yalnız qəbul olunan hissənin məbləği cəmə daxil edilir."])
+    add(notes,["Qiymətsiz sətirlər ayrıca sayılır; məlum məbləğ ödəniş uçotu deyil."])
+    notes.column_dimensions["A"].width=110
+    output=io.BytesIO()
+    wb.save(output)
+    wb.close()
+    return output.getvalue()
+
 class Handler(BaseHTTPRequestHandler):
     server_version="Anbar/0.1"
 
@@ -275,6 +364,11 @@ class Handler(BaseHTTPRequestHandler):
             elif path=="/api/action":
                 result=store.atomic(db,lambda:store.execute(db,user,body))
                 self.send_payload(200,result)
+            elif path=="/api/purchase-report-export":
+                db.execute("BEGIN")
+                content=purchase_report_export(db,user,body.get("order_ids"))
+                db.commit()
+                self.send_payload(200,content,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",attachment="satinalma-hesabati.xlsx")
             elif path=="/api/import":
                 store.require(user,{"admin","warehouse_manager"})
                 try:

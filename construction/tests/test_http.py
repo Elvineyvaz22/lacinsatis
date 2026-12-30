@@ -36,7 +36,7 @@ class HttpTests(unittest.TestCase):
                         with client.open(req,timeout=5) as res: code=res.status;data=res.read()
                     except urllib.error.HTTPError as e: code=e.code;data=e.read()
                     self.assertEqual(code,expect,(path,code,data))
-                    return json.loads(data) if (path.startswith("/api/") or path=="/health") and not (path.startswith("/api/request-export?") and code==200) else data
+                    return json.loads(data) if (path.startswith("/api/") or path=="/health") and not ((path.startswith("/api/request-export?") or path=="/api/purchase-report-export") and code==200) else data
                 self.assertTrue(call("/health")["ok"])
                 self.assertIn(b"Anbar",call("/"))
                 self.assertIn(b"requestDetail",call("/app.js"))
@@ -92,6 +92,9 @@ class HttpTests(unittest.TestCase):
                 lid=s["contractor_issues"][0]["lines"][0]["id"]
                 action("contractor.return",issue_id=iid,lines=[{"line_id":lid,"quantity":5}])
                 self.assertEqual(call("/api/state")["contractor_issues"][0]["lines"][0]["returned"],5000)
+                # Another material must not leak into a selected-order report.
+                extra=action("material.add",project_id=bpid,code="METAL",name="Metal boru",category="Metal",unit="m")["id"]
+                extra_order=action("purchase.add",project_id=bpid,material_id=extra,quantity=500,unit_price="3.00",supplier="Metal seller",send_now=True)["id"]
                 # A procurement response is linked to the original requisition.
                 action("user.add",username="buyer",name="Buyer",password="buyer-password-long",role="procurement")
                 action("user.add",username="manager",name="Manager",password="manager-password-long",role="warehouse_manager")
@@ -110,7 +113,24 @@ class HttpTests(unittest.TestCase):
                 self.assertEqual(wb["Satınalmalar"]["G2"].value,1.25)
                 self.assertEqual(wb["Satınalmalar"]["H2"].value,50)
                 wb.close()
+                report=load_workbook(io.BytesIO(call("/api/purchase-report-export",{"order_ids":[extra_order]},csrf)),data_only=True)
+                summary=report["Material üzrə cəmi"]
+                details=report["Satınalma tarixçəsi"]
+                self.assertEqual(summary.max_row,2)
+                self.assertEqual(details.max_row,2)
+                self.assertEqual(summary["A2"].value,"Metal boru")
+                self.assertEqual(summary["E2"].value,500)
+                self.assertEqual(summary["F2"].value,0)
+                self.assertEqual(summary["G2"].value,500)
+                self.assertEqual(summary["I2"].value,1500)
+                self.assertEqual(details["D2"].value,"Metal boru")
+                self.assertEqual(details["L2"].value,3)
+                report.close()
+                call("/api/purchase-report-export",{"order_ids":[extra_order]},expect=403)
+                call("/api/purchase-report-export",{"order_ids":[extra_order,extra_order]},csrf,expect=400)
+                call("/api/purchase-report-export",{"order_ids":[999999]},csrf,expect=404)
                 call("/api/logout",{},csrf)
+                call("/api/purchase-report-export",{"order_ids":[extra_order]},csrf,expect=401)
                 call("/api/request-export?request_id="+str(new),expect=401)
                 call("/api/login",{"username":"manager","password":"manager-password-long"})
                 csrf=call("/api/state")["user"]["csrf"]
@@ -120,6 +140,12 @@ class HttpTests(unittest.TestCase):
                 s=call("/api/state")
                 line=next(r for r in s["requests"] if r["id"]==new)["lines"][0]
                 self.assertEqual((line["procurement"]["received"],line["procurement"]["in_transit"],line["procurement"]["to_order"]),(15000,25000,30000))
+                report=load_workbook(io.BytesIO(call("/api/purchase-report-export",{"order_ids":[order]},csrf)),data_only=True)
+                self.assertEqual(report["Material üzrə cəmi"]["A2"].value,"Cable")
+                self.assertEqual(report["Material üzrə cəmi"]["E2"].value,40)
+                self.assertEqual(report["Material üzrə cəmi"]["F2"].value,15)
+                self.assertEqual(report["Material üzrə cəmi"]["G2"].value,25)
+                report.close()
                 call("/api/logout",{},csrf)
                 call("/api/state",expect=401)
             finally:
