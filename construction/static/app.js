@@ -569,18 +569,24 @@ function contractorsPage(){
   const actions=catalog()?button("Podratçı əlavə et","contractor.add","plus","outline")+button("Material təhvil ver","contractor.issue","arrow","primary"):"";
   return title("Podratçılar","Layihələrdən podratçı şirkətlərə verilən materiallar",actions)+
     stats(stat("Podratçılar",companies.length,"users"),stat("Təhvillər",issues.length,"transfer","green"),stat("Qaytarılma qeydləri",issues.filter(i=>i.lines.some(l=>l.returned>0)).length,"clock","amber"),stat("Tam qaytarılıb",issues.filter(i=>i.lines.every(l=>l.returned===l.quantity)).length,"check","green"))+
-    card('<h2>Material təhvilləri</h2>'+searchBox(),table(["Təhvil","Layihə","Podratçı","Material çeşidi","Təhvil alan","Vəziyyət","Tarix"],issues.filter(i=>matches(issueCode(i.id),i.project_name,i.contractor_name,i.receiver,i.reference,...i.lines.map(l=>l.material_name))).map(i=>row([
-      cell('<button class="table-link" data-action="contractor.open:'+i.id+'">'+issueCode(i.id)+'</button>'+(i.request_id?'<small>'+code(i.request_id)+'</small>':"")),cell(esc(i.project_name)),cell(esc(i.contractor_name)),cell(String(i.lines.length),"num"),cell(esc(i.receiver||"—")),cell(badge(...issueStatus(i))),cell(esc(date(i.created_at)))
+    card('<h2>Material təhvilləri</h2>'+searchBox(),table(["Təhvil","Layihə","Podratçı","Material çeşidi","Təhvil alan","Vəziyyət","Tarix","Sənəd"],issues.filter(i=>matches(issueCode(i.id),i.project_name,i.contractor_name,i.receiver,i.reference,...i.lines.map(l=>l.material_name))).map(i=>row([
+      cell('<button class="table-link" data-action="contractor.open:'+i.id+'">'+issueCode(i.id)+'</button>'+(i.request_id?'<small>'+code(i.request_id)+'</small>':"")),cell(esc(i.project_name)),cell(esc(i.contractor_name)),cell(String(i.lines.length),"num"),cell(esc(i.receiver||"—")),cell(badge(...issueStatus(i))),cell(esc(date(i.created_at))),cell(button("PDF yüklə","contractor.pdf:"+i.id,"download","small"))
     ]))))+
     card('<h2>Podratçı şirkətlər</h2>',table(["Şirkət","Əlaqələndirici","Telefon","Təhvil sayı"],companies.filter(c=>matches(c.name,c.contact,c.phone)).map(c=>row([
       cell('<strong>'+esc(c.name)+'</strong>'),cell(esc(c.contact||"—")),cell(esc(c.phone||"—")),cell(String(issues.filter(i=>i.contractor_id===c.id).length),"num")
     ]))));
 }
+async function downloadContractorPdf(id){
+  const response=await fetch("/api/contractor-pdf?issue_id="+encodeURIComponent(id));
+  if(!response.ok){const data=await response.json(),err=new Error(data.error||"PDF yüklənmədi.");err.status=response.status;throw err;}
+  const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement("a");
+  a.href=url;a.download=issueCode(id)+".pdf";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
 function contractorDetail(){
   const i=(state.contractor_issues||[]).find(x=>x.id===selectedIssue);
   if(!i)return empty("Təhvil tapılmadı.");
   const canReturn=catalog()&&i.lines.some(l=>l.quantity>l.returned);
-  return title("Podratçıya təhvil · "+issueCode(i.id),i.project_name+" → "+i.contractor_name,button("Geri","show.contractors","back")+(canReturn?button("Material qaytar","contractor.return:"+i.id,"back","primary"):""))+
+  return title("Podratçıya təhvil · "+issueCode(i.id),i.project_name+" → "+i.contractor_name,button("Geri","show.contractors","back")+button("PDF yüklə","contractor.pdf:"+i.id,"download","primary")+(canReturn?button("Material qaytar","contractor.return:"+i.id,"back","outline"):""))+
     card('<h2>Verilmiş materiallar</h2>'+badge(...issueStatus(i)),table(["Material","#Təhvil verilib","#Qaytarılıb","#Xalis verilən","Vahid"],i.lines.map(l=>row([
       cell('<strong>'+esc(l.material_name)+'</strong><small>'+esc(l.code)+'</small>'),numeric(l.quantity),numeric(l.returned),numeric(l.quantity-l.returned),cell(esc(l.unit))
     ]))))+
@@ -1008,6 +1014,7 @@ document.addEventListener("click",async e=>{
     if(action==="show.stock"){go("stock");return;}
     if(action==="show.contractors"){go("contractors");return;}
     if(action==="contractor.open"){go("contractors",Number(id));return;}
+    if(action==="contractor.pdf"&&contractorVisible()){await downloadContractorPdf(Number(id));return;}
     if(action==="contractor.add"){addForm(action,"Podratçı şirkət əlavə et",field("Şirkətin adı","name")+field("Əlaqələndirici şəxs","contact","text","",false)+field("Telefon","phone","tel","",false)+textArea());return;}
     if(action==="contractor.issue"){contractorIssueForm();return;}
     if(action==="contractor.issue.request"){const req=state.requests.find(r=>r.id===Number(id));contractorIssueForm(req.project_id,req.id);return;}

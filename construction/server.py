@@ -312,6 +312,98 @@ def purchase_report_export(db,user,order_ids):
     wb.close()
     return output.getvalue()
 
+PDF_FONT_LOCK = threading.Lock()
+
+def contractor_pdf(db,user,issue_id):
+    """Return a printable handover record without altering stock or issue history."""
+    store.require(user,store.OPERATORS | {"director"})
+    iid=store.ident(issue_id)
+    issue=db.execute("""SELECT i.*,c.name AS contractor_name,p.name AS project_name,u.name AS creator
+        FROM contractor_issues i JOIN contractors c ON c.id=i.contractor_id
+        JOIN locations p ON p.id=i.project_id JOIN users u ON u.id=i.created_by
+        WHERE i.id=?""",(iid,)).fetchone()
+    if not issue:
+        raise store.DomainError("Təhvil tapılmadı.",404)
+    lines=db.execute("""SELECT l.*,m.name AS material_name,m.code,m.unit
+        FROM contractor_issue_lines l JOIN materials m ON m.id=l.material_id
+        WHERE l.issue_id=? ORDER BY l.id""",(iid,)).fetchall()
+    from datetime import datetime, timezone, timedelta
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, LongTable, TableStyle, KeepTogether
+    # DejaVu Sans contains Azerbaijani characters (including Ə and ə).
+    font_dir=Path("/usr/share/fonts/truetype/dejavu")
+    with PDF_FONT_LOCK:
+        for name,file in (("WarehouseSans","DejaVuSans.ttf"),("WarehouseSansBold","DejaVuSans-Bold.ttf")):
+            if name not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(TTFont(name,str(font_dir/file)))
+    navy=colors.HexColor("#132a3a")
+    teal=colors.HexColor("#007b72")
+    muted=colors.HexColor("#526475")
+    line=colors.HexColor("#d6e1e9")
+    fill=colors.HexColor("#f0f5f8")
+    doc_id=f"PT-{iid:05d}"
+    output=io.BytesIO()
+    doc=SimpleDocTemplate(output,pagesize=A4,leftMargin=36,rightMargin=36,
+        topMargin=39,bottomMargin=44,title=f"Podratçıya material təhvili - {doc_id}",author="Anbar")
+    width=doc.width-12  # Default frame has 6 pt padding on each side.
+    regular=ParagraphStyle("regular",fontName="WarehouseSans",fontSize=9,leading=13,textColor=navy,splitLongWords=True)
+    bold=ParagraphStyle("bold",parent=regular,fontName="WarehouseSansBold")
+    small=ParagraphStyle("small",parent=regular,fontSize=8,leading=11,textColor=muted)
+    heading=ParagraphStyle("heading",parent=bold,fontSize=19,leading=25,textColor=teal)
+    header=ParagraphStyle("header",parent=bold,fontSize=8,leading=11,textColor=colors.white)
+    right=ParagraphStyle("right",parent=regular,alignment=2)
+    def para(value,style=regular):
+        value=str(value if value not in (None,"") else "—")
+        safe=escape("".join(ch if ch.isprintable() or ch=="\n" else " " for ch in value))
+        return Paragraph(safe.replace("\n","<br/>"),style)
+    def quantity(value):
+        whole,part=divmod(value,1000)
+        return str(whole)+((",%03d"%part).rstrip("0") if part else "")
+    date_text=datetime.fromisoformat(issue["created_at"]).astimezone(timezone(timedelta(hours=4))).strftime("%d.%m.%Y %H:%M")
+    returned=[l["returned"] for l in lines]
+    status=("Tam qaytarılıb" if lines and all(l["returned"]==l["quantity"] for l in lines)
+        else "Qismən qaytarılıb" if any(returned) else "Təhvil verilib")
+    meta=[
+        ("Sənəd nömrəsi",doc_id,"Təhvil tarixi (Bakı)",date_text),
+        ("Layihə",issue["project_name"],"Podratçı şirkət",issue["contractor_name"]),
+        ("Təhvil verən",issue["creator"],"Təhvil alan şəxs",issue["receiver"]),
+        ("Tələbnamə",f"TL-{issue['request_id']:05d}" if issue["request_id"] else None,"Təhvil sənədi",issue["reference"]),
+        ("Vəziyyət",status,"Material çeşidi",len(lines)),
+    ]
+    meta_table=Table([[para(a,small),para(b,bold),para(c,small),para(d,bold)] for a,b,c,d in meta],
+        colWidths=[width*.19,width*.31,width*.19,width*.31],hAlign="LEFT")
+    meta_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,-1),fill),("VALIGN",(0,0),(-1,-1),"TOP"),
+        ("TOPPADDING",(0,0),(-1,-1),8),("BOTTOMPADDING",(0,0),(-1,-1),8),
+        ("LINEBELOW",(0,0),(-1,-1),.4,colors.white)]))
+    rows=[[para(x,header) for x in ("№","Material / kod","Vahid","Təhvil verilib","Qaytarılıb","Xalis verilən")]]
+    for idx,l in enumerate(lines,1):
+        rows.append([para(idx),[para(l["material_name"],bold),para(l["code"],small)],para(l["unit"]),
+            para(quantity(l["quantity"]),right),para(quantity(l["returned"]),right),para(quantity(l["quantity"]-l["returned"]),right)])
+    material_table=LongTable(rows,colWidths=[28,width-28-62-78-72-78,62,78,72,78],repeatRows=1,hAlign="LEFT")
+    material_table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),navy),("VALIGN",(0,0),(-1,-1),"TOP"),
+        ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,fill]),("TOPPADDING",(0,0),(-1,-1),8),
+        ("BOTTOMPADDING",(0,0),(-1,-1),8),("LINEBELOW",(0,1),(-1,-1),.4,line)]))
+    signatures=Table([[para("Təhvil verən (imza)",small),para("Təhvil alan (imza)",small)],
+        [para("________________________"),para("________________________")]],colWidths=[width/2,width/2],hAlign="LEFT")
+    signatures.setStyle(TableStyle([("TOPPADDING",(0,0),(-1,-1),8),("VALIGN",(0,0),(-1,-1),"TOP")]))
+    story=[para("ANBAR  /  Tikinti layihələri",small),Spacer(1,6),para("Podratçıya material təhvili",heading),Spacer(1,12),
+        meta_table,Spacer(1,16),para("Verilmiş materiallar",bold),Spacer(1,6),material_table,Spacer(1,12),
+        para("Qeyd: "+(issue["note"] or "—")),Spacer(1,9),
+        para("Təhvil miqdarı ilkin sənədə, qaytarılan və xalis miqdar isə PDF çıxarılan andakı vəziyyətə aiddir.",small),
+        Spacer(1,15),KeepTogether([signatures])]
+    def footer(canvas,doc):
+        canvas.setStrokeColor(line);canvas.line(42,35,A4[0]-42,35)
+        canvas.setFont("WarehouseSans",8);canvas.setFillColor(muted)
+        canvas.drawString(42,22,doc_id+"  /  Anbar")
+        canvas.drawRightString(A4[0]-42,22,f"Səhifə {doc.page}")
+    doc.build(story,onFirstPage=footer,onLaterPages=footer)
+    return output.getvalue()
+
 class Handler(BaseHTTPRequestHandler):
     server_version="Anbar/0.1"
 
@@ -367,6 +459,28 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path=="/health":
             self.send_payload(200,{"ok":True})
+            return
+        if path=="/api/contractor-pdf":
+            db=store.connect(DB_PATH)
+            try:
+                user=store.authenticate(db,self.token())
+                if not user:
+                    raise store.DomainError("Daxil olun.",401)
+                query=parse_qs(urlsplit(self.path).query,keep_blank_values=True)
+                if set(query)!={"issue_id"} or len(query["issue_id"])!=1:
+                    raise store.DomainError("Bir təhvil sənədi seçin.")
+                iid=store.ident(query["issue_id"][0])
+                db.execute("BEGIN")
+                content=contractor_pdf(db,user,iid)
+                db.commit()
+                self.send_payload(200,content,"application/pdf",attachment=f"PT-{iid:05d}.pdf")
+            except store.DomainError as exc:
+                self.send_payload(exc.status,{"error":str(exc)})
+            except Exception:
+                self.log_error("Contractor PDF export failed")
+                self.send_payload(500,{"error":"PDF ixracı zamanı xəta baş verdi."})
+            finally:
+                db.close()
             return
         if path in {"/api/request-export","/api/dispatch-export"}:
             db=store.connect(DB_PATH)

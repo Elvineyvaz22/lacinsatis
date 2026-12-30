@@ -36,11 +36,12 @@ class HttpTests(unittest.TestCase):
                         with client.open(req,timeout=5) as res: code=res.status;data=res.read()
                     except urllib.error.HTTPError as e: code=e.code;data=e.read()
                     self.assertEqual(code,expect,(path,code,data))
-                    return json.loads(data) if (path.startswith("/api/") or path=="/health") and not ((path.startswith(("/api/request-export?","/api/dispatch-export?")) or path=="/api/purchase-report-export") and code==200) else data
+                    return json.loads(data) if (path.startswith("/api/") or path=="/health") and not ((path.startswith(("/api/request-export?","/api/dispatch-export?","/api/contractor-pdf?")) or path=="/api/purchase-report-export") and code==200) else data
                 self.assertTrue(call("/health")["ok"])
                 self.assertIn(b"Anbar",call("/"))
                 self.assertIn(b"requestDetail",call("/app.js"))
                 call("/api/state",expect=401)
+                call("/api/contractor-pdf?issue_id=1",expect=401)
                 call("/api/login",{"username":"admin","password":"test-password-long"})
                 state=call("/api/state")
                 csrf=state["user"]["csrf"]
@@ -92,6 +93,18 @@ class HttpTests(unittest.TestCase):
                 lid=s["contractor_issues"][0]["lines"][0]["id"]
                 action("contractor.return",issue_id=iid,lines=[{"line_id":lid,"quantity":5}])
                 self.assertEqual(call("/api/state")["contractor_issues"][0]["lines"][0]["returned"],5000)
+                pdf_url="/api/contractor-pdf?issue_id="+str(iid)
+                before=call("/api/state")
+                pdf=call(pdf_url)
+                self.assertTrue(pdf.startswith(b"%PDF-"))
+                self.assertTrue(pdf.rstrip().endswith(b"%%EOF"))
+                with client.open(base+pdf_url,timeout=5) as res:
+                    self.assertEqual(res.headers["Content-Type"],"application/pdf")
+                    self.assertEqual(res.headers["Content-Disposition"],f'attachment; filename="PT-{iid:05d}.pdf"')
+                self.assertEqual(call("/api/state")["stocks"],before["stocks"])
+                self.assertEqual(call("/api/state")["contractor_issues"],before["contractor_issues"])
+                call("/api/contractor-pdf?issue_id=999999",expect=404)
+                call("/api/contractor-pdf?issue_id=1&issue_id=2",expect=400)
                 # Another material must not leak into a selected-order report.
                 extra=action("material.add",project_id=bpid,code="METAL",name="Metal boru",category="Metal",unit="m")["id"]
                 extra_order=action("purchase.add",project_id=bpid,material_id=extra,quantity=500,unit_price="3.00",supplier="Metal seller",send_now=True)["id"]
@@ -102,6 +115,7 @@ class HttpTests(unittest.TestCase):
                 call("/api/logout",{},csrf)
                 call("/api/login",{"username":"buyer","password":"buyer-password-long"})
                 s=call("/api/state");csrf=s["user"]["csrf"]
+                call(pdf_url,expect=403)
                 line=next(r for r in s["requests"] if r["id"]==new)["lines"][0]
                 sent=action("request.supply",request_id=new,lines=[{"line_id":line["id"],"quantity":40,"unit_price":"1.25"}])
                 order=sent["order_ids"][0]
@@ -149,6 +163,7 @@ class HttpTests(unittest.TestCase):
                 call(batch_url,expect=401)
                 call("/api/login",{"username":"manager","password":"manager-password-long"})
                 csrf=call("/api/state")["user"]["csrf"]
+                self.assertTrue(call(pdf_url).startswith(b"%PDF-"))
                 call("/api/action",{"action":"receipt","project_id":bpid,"material_id":mid,"quantity":5,"reference":"UNAUTHORIZED"},csrf,expect=403)
                 call("/api/action",{"action":"request.supply","request_id":new,"lines":[{"line_id":line["id"],"quantity":1,"unit_price":"1"}]},csrf,expect=403)
                 action("purchase.receive_batch",batch_id=sent["batch_id"],lines=[{"purchase_id":order,"quantity":15}])

@@ -102,6 +102,10 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
   materialları təhvil verir. Şirkət, layihə, material, miqdar, təhvil alan şəxs,
   sənəd, tarix və təhvil verən saxlanılır. Təhvil faktiki layihə qalığını azaldır;
   kataloqda mövcud, amma stokda olmayan material verilə bilməz.
+  Podratçılar bölməsində hər PT təhvilinin siyahısında və detallı səhifəsində
+  “PDF yüklə” düyməsi var. A4 sənədində layihə, podratçı, təhvil alan/verən,
+  tarix, materiallar, ilkin, qaytarılan və xalis miqdar, qeyd və imza xanaları
+  göstərilir. PDF yükləmək qalıqları dəyişmir.
 - Podratçıya təhvil istəyən zaman tələbnaməyə bağlana bilər. Bağlı təhvilin
   xalis miqdarı artıq təmin edilmiş tələb kimi hesablanır. Podratçının qaytardığı
   faktiki miqdar ilkin layihəyə mədaxil olunur. Podratçı hesabı və onun öz
