@@ -5,6 +5,7 @@ const modalForm = document.querySelector("#modal-form");
 const content = document.querySelector("#modal-content");
 let documentView = null;
 let state, section = "overview", selectedRequest = null, selectedShipment = null, selectedIssue = null, search = "", onlyShort = false, stockLocation = null, modalSubmit, busy = false;
+let requestListFilter = "all";
 const role = () => state.user.role;
 const allowed = (...roles) => roles.includes(role());
 const warehouse = () => allowed("admin","warehouse_manager","warehouse_worker");
@@ -135,7 +136,7 @@ async function reload() {
   state=await api("/api/state");
   if(initial) {
     section=buyer()?"overview":manager()&&!(state.project_materials||[]).length?"materials":role()==="engineer"||role()==="warehouse_worker"?"requests":"overview";
-    selectedRequest=null;selectedShipment=null;selectedIssue=null;search="";onlyShort=false;stockLocation=projects()[0]?.id??null;
+    selectedRequest=null;selectedShipment=null;selectedIssue=null;search="";onlyShort=false;requestListFilter="all";stockLocation=projects()[0]?.id??null;
   }
   render();
 }
@@ -182,6 +183,7 @@ function render() {
   app.innerHTML='<div class="shell"><aside class="sidebar" id="sidebar"><div class="brand">'+icon("box")+' Anbar</div><nav class="nav">'+visibleNav().map(([key,name,symbol])=>'<button class="'+(key===parent?"active":"")+'" data-section="'+key+'"'+(key===parent?' aria-current="page"':"")+'>'+icon(symbol)+esc(name)+'</button>').join("")+'</nav><div class="sidebar-foot"><nav class="nav"><button data-action="logout">'+icon("logout")+' Çıxış</button></nav></div></aside><main class="main"><header class="topbar"><div class="crumb"><button class="btn small mobile" data-action="menu" aria-label="Menyu">'+icon("menu")+'</button><span>'+esc(active[1])+'</span>'+(child?'<span>/</span><span>'+esc(child)+'</span>':"")+(section==="requests"&&req?'<span>/</span><b>'+code(req.id)+'</b>':"")+'</div><div class="profile">'+button("Yenilə","refresh","","small")+'<div class="avatar">'+esc(initials)+'</div><div class="profile-name"><strong>'+esc(state.user.name)+'</strong><span class="role">'+esc(state.roles[role()])+'</span></div></div></header><div class="page" id="page">'+pageHtml()+'</div></main></div>';
 }
 function go(name,itemId=null) {
+  if(name==="requests"&&itemId===null&&section!=="requests")requestListFilter="all";
   section=name;selectedRequest=name==="requests"?itemId:null;selectedShipment=name==="shipments"?itemId:null;selectedIssue=name==="contractors"?itemId:null;search="";onlyShort=false;render();
 }
 function pageHtml() {return sectionNav()+sectionHtml();}
@@ -302,10 +304,23 @@ function requestsTable(requests) {
     ...(supply?[cell(String(openRequest(r)?r.lines.filter(l=>toOrder(l)>0).length:0),"num"),cell(String(r.lines.filter(l=>l.procurement?.in_transit>0).length),"num")]:[]),cell(statusBadge(r)),cell(esc(date(r.created_at)))
   ])));
 }
+const requestListFilters = [["all","Hamısı","list",""],["completed","Tamamlanıb","check","green"],["ready","Hazır","check","green"],["waiting","Gözləyir","clock","amber"]];
+function requestListStatus(r){
+  if(r.status==="completed")return "completed";
+  if(r.status==="rejected")return "closed";
+  return requestDisplay(r)[0]==="Hazır"?"ready":"waiting";
+}
+function requestFilterCard(key,label,count,symbol,color){
+  const active=requestListFilter===key;
+  return '<button type="button" class="stat request-filter '+color+(active?' active':'')+'" data-action="request.filter:'+key+'" aria-pressed="'+active+'"><span class="stat-icon">'+icon(symbol)+'</span><span><span>'+esc(label)+'</span><strong>'+esc(count)+'</strong></span></button>';
+}
 function requestsPage() {
+  const groups={all:[],completed:[],ready:[],waiting:[],closed:[]};
+  for(const r of state.requests){groups.all.push(r);groups[requestListStatus(r)].push(r);}
+  const shown=groups[requestListFilter].filter(r=>matches(code(r.id),r.project_name,r.creator,requestDisplay(r)[0]));
   return title("Tələbnamələr","Layihələr üzrə material ehtiyacı və faktiki qalıq",requester()?button("Yeni tələbnamə","request.add","plus","primary"):"")+
-    stats(stat("Hamısı",state.requests.length,"list"),stat("Tamamlanıb",state.requests.filter(r=>r.status==="completed").length,"check","green"),stat("Hazır",state.requests.filter(r=>!["completed","rejected"].includes(r.status)&&requestDisplay(r)[0]==="Hazır").length,"check","green"),stat("Gözləyir",state.requests.filter(r=>!["completed","rejected"].includes(r.status)&&requestDisplay(r)[0]!=="Hazır").length,"clock","amber"))+
-    card('<h2>Tələbnamələr</h2>'+searchBox(),requestsTable(state.requests.filter(r=>matches(code(r.id),r.project_name,r.creator,requestDisplay(r)[0]))));
+    stats(...requestListFilters.map(([key,label,symbol,color])=>requestFilterCard(key,label,groups[key].length,symbol,color)))+
+    card('<h2>Tələbnamələr'+(requestListFilter!=="all"?' · '+esc(requestListFilters.find(([key])=>key===requestListFilter)[1]):'')+'</h2>'+searchBox(),shown.length?requestsTable(shown):empty(search?"Axtarışa uyğun tələbnamə yoxdur.":"Bu status üzrə tələbnamə yoxdur."));
 }
 function readiness(req) {
   return req.lines.map(l=>{
@@ -1032,6 +1047,9 @@ document.addEventListener("click",async e=>{
     if(action==="issue.line.add"){const list=content.querySelector("#issue-lines");if(list.children.length<200)list.insertAdjacentHTML("beforeend",issueLine(content.querySelector('[name="project_id"]').value,content.querySelector('[name="request_id"]').value));return;}
     if(action==="issue.line.remove"){if(content.querySelector("#issue-lines").children.length>1)target.closest(".line-input").remove();return;}
     if(action==="show.requests"){go("requests");return;}
+    if(action==="request.filter"&&section==="requests"&&!selectedRequest&&requestListFilters.some(([key])=>key===id)){
+      requestListFilter=id;render();document.querySelector('[data-action="request.filter:'+id+'"]')?.focus();return;
+    }
     if(action==="show.expected"&&supplyVisible()){go("supply");return;}
     if(action==="show.shipments"){go("shipments");return;}
     if(action==="shipment.open"){go("shipments",Number(id));return;}

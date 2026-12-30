@@ -1,8 +1,8 @@
 "use strict";
 const vm=require("node:vm"), fs=require("node:fs"), path=require("node:path"), assert=require("node:assert/strict");
-const els={};
-const element=key=>els[key]??=({innerHTML:"",open:false,addEventListener(){},showModal(){this.open=true;},close(){this.open=false;}});
-const ctx=vm.createContext({document:{querySelector:element,addEventListener(){}},fetch:()=>new Promise(()=>{}),setInterval(){},console});
+const els={}, docEvents={};
+const element=key=>els[key]??=({innerHTML:"",open:false,addEventListener(){},focus(){this.focused=true;},showModal(){this.open=true;},close(){this.open=false;}});
+const ctx=vm.createContext({document:{querySelector:element,addEventListener(event,callback){docEvents[event]=callback;}},fetch:()=>new Promise(()=>{}),setInterval(){},console});
 vm.runInContext(fs.readFileSync(path.join(__dirname,"../static/app.js"),"utf8"),ctx);
 ctx.sample={
  user:{id:2,name:"Warehouse",username:"warehouse",role:"warehouse_manager",project_id:null,csrf:"test"},
@@ -25,6 +25,37 @@ const run=js=>vm.runInContext(js,ctx);
 const sidebar=()=>els["#app"].innerHTML.split("</aside>")[0];
 const sidebarKeys=()=>[...sidebar().matchAll(/data-section="([^"]+)"/g)].map(m=>m[1]);
 const managerKeys=["overview","materials","projects","requests","supply","contractors"];
+const clickAction=action=>docEvents.click({target:{closest:()=>({dataset:{action}})}});
+const requestIds=()=>[...els["#app"].innerHTML.matchAll(/data-action="request.open:(\d+)"/g)].map(m=>Number(m[1]));
+run('state=sample;stockLocation=1;state.requests.push({...state.requests[0],id:2,status:"completed"},{...state.requests[0],id:3,lines:[{...state.requests[0].lines[0],ready:100000}]},{...state.requests[0],id:4,status:"rejected"},{...state.requests[0],id:5,project_name:"B layihəsi"});go("requests")');
+assert.deepEqual(requestIds(),[1,2,3,4,5]);
+for(const [filter,ids] of [["completed",[2]],["ready",[3]],["waiting",[1,5]],["all",[1,2,3,4,5]]]){
+  clickAction("request.filter:"+filter);
+  assert.equal(run('requestListFilter'),filter);
+  assert.deepEqual(requestIds(),ids);
+  assert.match(els["#app"].innerHTML,new RegExp('data-action="request.filter:'+filter+'" aria-pressed="true"'));
+  for(const [key,count] of [["all",5],["completed",1],["ready",1],["waiting",2]])assert.match(els["#app"].innerHTML,new RegExp('data-action="request.filter:'+key+'"[^>]*>.*?<strong>'+count+'</strong>'));
+}
+clickAction("request.filter:waiting");
+run('search="B layihəsi";render()');
+assert.deepEqual(requestIds(),[5]);
+clickAction("request.filter:ready");
+assert.deepEqual(requestIds(),[]);
+assert.match(els["#app"].innerHTML,/Axtarışa uyğun tələbnamə yoxdur/);
+run('search="";render()');
+clickAction("request.open:3");
+clickAction("show.requests");
+assert.deepEqual(requestIds(),[3]);
+run('go("overview");go("requests")');
+assert.deepEqual(requestIds(),[1,2,3,4,5]);
+for(const role of ["procurement","admin"]){
+  run('state.user.role='+JSON.stringify(role)+';go("requests")');
+  clickAction("request.filter:waiting");
+  assert.deepEqual(requestIds(),[1,5]);
+}
+run('state.user.role="warehouse_manager";state.requests.splice(1);go("requests")');
+clickAction("request.filter:completed");
+assert.match(els["#app"].innerHTML,/Bu status üzrə tələbnamə yoxdur/);
 run('state=sample;stockLocation=1;go("materials")');
 assert.deepEqual(sidebarKeys(),managerKeys);
 assert.match(els["#app"].innerHTML,/Sement/);
