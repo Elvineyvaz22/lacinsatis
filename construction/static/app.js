@@ -414,7 +414,7 @@ function documentPage(){
   const actions=button("Geri","document.back","back")+button("Excel yüklə",req?"request.excel:"+id:"document.excel","download","outline")+button("Çap et / PDF","document.print","list","primary");
   const pair=(label,value)=>'<div><span>'+esc(label)+'</span><strong>'+esc(value||"—")+'</strong></div>';
   const meta=req?pair("Layihə",req.project_name)+pair("Yaradan",req.creator)+pair("Tarix",date(req.created_at))+pair("Status",requestDisplay(req)[0])+pair("Qeyd",req.note):
-    pair("Layihə",first.project_name)+pair("Tələbnamə",first.request_id?code(first.request_id):"Tələbnaməsiz alış")+pair("Göndərən",[...new Set(orders.map(o=>o.dispatcher||o.creator))].join(", "))+pair("Göndəriş tarixi",[...new Set(orders.map(o=>date(o.dispatched_at)))].join(" · "))+pair("Satıcı",[...new Set(orders.map(o=>o.supplier).filter(Boolean))].join(", "))+pair("Sənəd / faktura",[...new Set(orders.map(o=>o.reference).filter(Boolean))].join(", "))+pair("Gözlənilən çatdırılma",[...new Set(orders.map(o=>o.expected_date).filter(Boolean))].join(", "))+pair("Qeyd",[...new Set(orders.map(o=>o.note).filter(Boolean))].join("; "));
+    pair("Layihə",first.project_name)+pair("Tələbnamə",first.request_id?code(first.request_id):"Tələbnaməsiz alış")+pair("Göndərən",[...new Set(orders.map(o=>o.dispatcher||o.creator))].join(", "))+pair("Göndəriş tarixi",[...new Set(orders.map(o=>date(o.dispatched_at)))].join(" · "))+pair("Gözlənilən çatdırılma",[...new Set(orders.map(o=>o.expected_date).filter(Boolean))].join(", "))+pair("Qeyd",[...new Set(orders.map(o=>o.note).filter(Boolean))].join("; "));
   let body,foot;
   if(req){
     body=table(["Material","Vahid","#Tələb","#Layihə qalığı","#Təmin olunub","#Sifarişdə","#Göndərilib","#Yolda","#Qəbul","#Alınmalıdır","#Tələbdən qalan"],readiness(req).map(l=>row([
@@ -624,56 +624,118 @@ function openModal(name,body,handler,submitLabel="Yadda saxla") {
 }
 const perform=async (action,values)=>api("/api/action",{action,...values});
 function addForm(action,name,body) {openModal(name,body,async values=>perform(action,values));}
+const SUPPLY_MAX_ROWS=200;
+let supplyDraft=null;
+function newSupplyDraft(lines){
+  return {lines:new Map(lines.map(l=>[l.id,l])),rows:new Map(lines.map(l=>[String(l.id),l.id])),next:0};
+}
+function supplyRow(l,key,extra=false,initial=String(toOrder(l)/1000)){
+  const m=material(l.material_id),name=esc(m.name),id=l.id;
+  const disabled=extra?"":" disabled",checked=extra?" checked":"";
+  const input=(label,attr,name,placeholder,max)=>'<input type="text" name="'+name+'_'+key+'" '+attr+' aria-label="'+esc(m.name+" "+label)+'" maxlength="'+max+'" placeholder="'+placeholder+'" autocomplete="off"'+(attr==="data-supply-supplier"?' list="supply-sellers"':"")+disabled+'>';
+  return '<tr data-supply-row data-supply-line="'+id+'" data-supply-key="'+key+'"'+(extra?' class="supply-split selected"':"")+'><td data-label="Seç"><input type="checkbox" name="choose_'+key+'" data-supply-check aria-label="'+name+' seç"'+checked+'></td>'+
+    '<td class="supply-material" data-label="Material"><strong>'+name+'</strong><small>'+esc(m.code)+' · '+esc(m.unit)+'</small>'+
+    (extra?'<button type="button" data-supply-remove class="table-link supply-remove">'+icon("close")+' Satıcını sil</button>':'<button type="button" class="table-link supply-add" data-supply-add="'+id+'">'+icon("plus")+' Satıcı əlavə et</button>')+'</td>'+
+    '<td class="num supply-available" data-label="Alınmalı">'+(extra?'—':esc(n(toOrder(l)))+'<small data-supply-progress></small>')+'</td>'+
+    '<td data-label="Miqdar"><input type="number" name="qty_'+key+'" data-supply-qty aria-label="'+name+' miqdarı" min="0.001" max="'+toOrder(l)/1000+'" step="0.001" value="'+esc(initial)+'"'+disabled+' required></td>'+
+    '<td data-label="Vahid qiyməti (AZN)"><input type="number" name="price_'+key+'" data-supply-price aria-label="'+name+' vahid qiyməti" min="0" max="10000000" step="0.01" placeholder="0.00"'+disabled+' required></td>'+
+    '<td data-label="Satıcı">'+input("satıcı","data-supply-supplier","supplier","Satıcı adı",160)+'</td>'+
+    '<td data-label="Faktura №">'+input("faktura nömrəsi","data-supply-reference","reference","Faktura №",100)+'</td>'+
+    '<td class="num" data-label="Cəmi" data-supply-total>—</td></tr>';
+}
+function supplyAllocations(draft,values){
+  const selected=[],totals=new Map();
+  for(const [key,id] of draft.rows){
+    if(values["choose_"+key]!=="on")continue;
+    const quantity=values["qty_"+key],amount=Math.round(Number(quantity)*1000);
+    if(!Number.isSafeInteger(amount)||amount<=0||Math.abs(Number(quantity)*1000-amount)>0.0001)throw new Error("Miqdarı düzgün daxil edin.");
+    const total=(totals.get(id)||0)+amount;
+    if(total>toOrder(draft.lines.get(id)))throw new Error(material(draft.lines.get(id).material_id).name+": satıcılar üzrə seçilən cəmi miqdar alınmalı miqdarı keçə bilməz.");
+    totals.set(id,total);
+    selected.push({line_id:id,quantity,unit_price:values["price_"+key],supplier:(values["supplier_"+key]||"").trim(),reference:(values["reference_"+key]||"").trim()});
+  }
+  if(!selected.length)throw new Error("Ən azı bir material işarələyin.");
+  if(selected.length>SUPPLY_MAX_ROWS)throw new Error("Bir göndərişdə maksimum "+SUPPLY_MAX_ROWS+" alış sətri ola bilər.");
+  return selected;
+}
 function supplyForm(req){
   if(!purchaser()||!openRequest(req))return;
   const lines=req.lines.filter(l=>toOrder(l)>0);
   if(!lines.length){toast("Alınmalı material qalmayıb.");return;}
-  const rows=lines.map(l=>{
-    const m=material(l.material_id),name=esc(m.name);
-    return '<tr data-supply-row><td><input type="checkbox" name="choose_'+l.id+'" data-supply-check aria-label="'+name+' seç"></td><td><strong>'+name+'</strong><small>'+esc(m.code)+' · '+esc(m.unit)+'</small></td>'+
-      '<td class="num">'+esc(n(toOrder(l)))+'</td><td><input type="number" name="qty_'+l.id+'" data-supply-qty aria-label="'+name+' miqdarı" min="0.001" max="'+toOrder(l)/1000+'" step="0.001" value="'+toOrder(l)/1000+'" disabled required></td>'+
-      '<td><input type="number" name="price_'+l.id+'" data-supply-price aria-label="'+name+' vahid qiyməti" min="0" max="10000000" step="0.01" placeholder="0.00" disabled required></td><td class="num" data-supply-total>—</td></tr>';
-  }).join("");
-  const body='<div class="notice">'+esc(req.project_name+" · "+code(req.id))+' — yalnız aldığınız və ya sifariş etdiyiniz materialları seçin. Seçilməyən miqdarlar açıq qalır.</div>'+
-    '<div class="supply-select"><div class="table-wrap"><table><thead><tr><th><input type="checkbox" data-supply-all aria-label="Hamısını seç"></th><th>Material</th><th class="num">Alınmalı</th><th>Seçilən miqdar</th><th>Vahid qiyməti (AZN)</th><th class="num">Cəmi</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="supply-total"><span data-supply-count>0 material seçilib</span><strong data-supply-sum>0,00 ₼</strong></div></div>'+
-    select("Vəziyyət","send_status",[["shipped","Alınıb və yoldadır"],["ordered","Sifariş edilib, hələ göndərilməyib"]],true,"shipped")+
-    '<div class="grid-two">'+field("Satıcı / mənbə (istəyə görə)","supplier","text","",false)+field("Gözlənilən çatdırılma","expected_date","date","",false)+'</div>'+
-    field("Sənəd / faktura nömrəsi","reference","text","",false)+textArea();
+  const draft=newSupplyDraft(lines);supplyDraft=draft;
+  const rows=lines.map(l=>supplyRow(l,String(l.id))).join("");
+  const sellers=[...new Set((state.purchase_orders||[]).map(o=>o.supplier).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"az")).slice(0,500);
+  const body='<div class="notice">'+esc(req.project_name+" · "+code(req.id))+' — alınan materialları seçin, satıcını və fakturanı hər sətirdə qeyd edin. Eyni material müxtəlif satıcılardan alınıbsa, “Satıcı əlavə et” ilə miqdarı bölün.</div>'+
+    '<datalist id="supply-sellers">'+sellers.map(v=>'<option value="'+esc(v)+'"></option>').join("")+'</datalist>'+
+    '<div class="supply-select"><div class="supply-mobile-all"><label><input type="checkbox" data-supply-mobile-all aria-label="Hamısını seç"> Hamısını seç</label></div><div class="table-wrap"><table><thead><tr><th><input type="checkbox" data-supply-all aria-label="Hamısını seç"></th><th>Material</th><th class="num">Alınmalı</th><th>Seçilən miqdar</th><th>Vahid qiyməti (AZN)</th><th>Satıcı</th><th>Faktura №</th><th class="num">Cəmi</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="supply-total"><span data-supply-count>0 material seçilib</span><strong data-supply-sum>0,00 ₼</strong></div></div>'+
+    '<div class="grid-two">'+select("Vəziyyət","send_status",[["shipped","Alınıb və yoldadır"],["ordered","Sifariş edilib, hələ göndərilməyib"]],true,"shipped")+field("Gözlənilən çatdırılma","expected_date","date","",false)+'</div>'+textArea();
   openModal("Tələbnaməyə cavab ver · "+code(req.id),body,async values=>{
-    const selected=lines.filter(l=>values["choose_"+l.id]==="on").map(l=>({line_id:l.id,quantity:values["qty_"+l.id],unit_price:values["price_"+l.id]}));
-    if(!selected.length)throw new Error("Ən azı bir material işarələyin.");
+    const selected=supplyAllocations(draft,values);
     const sent=values.send_status==="shipped";
-    const result=await perform("request.supply",{request_id:req.id,lines:selected,send_now:sent,supplier:values.supplier,expected_date:values.expected_date,reference:values.reference,note:values.note});
+    const result=await perform("request.supply",{request_id:req.id,lines:selected,send_now:sent,expected_date:values.expected_date,note:values.note});
     if(sent&&result.batch_id)openDocument("batch",result.batch_id,false,"requests",req.id);
     return result;
   },"Anbar müdirinə göndər");
 }
+function addSupplySeller(id){
+  const l=supplyDraft?.lines.get(id);
+  if(!l||busy)return;
+  if(supplyDraft.rows.size>=supplyDraft.lines.size+SUPPLY_MAX_ROWS){document.querySelector("#modal-error").textContent="Bir göndərişdə maksimum "+SUPPLY_MAX_ROWS+" alış sətri seçilə bilər.";return;}
+  const group=[...content.querySelectorAll('[data-supply-row][data-supply-line="'+id+'"]')];
+  if(!group.length)return;
+  const selected=group.filter(row=>row.querySelector("[data-supply-check]").checked);
+  const occupied=selected.reduce((sum,row)=>sum+Math.round((Number(row.querySelector("[data-supply-qty]").value)||0)*1000),0);
+  const remaining=Math.max(0,toOrder(l)-occupied);
+  const key=id+"_s"+(++supplyDraft.next);
+  supplyDraft.rows.set(key,id);
+  group[group.length-1].insertAdjacentHTML("afterend",supplyRow(l,key,true,remaining?String(remaining/1000):""));
+  refreshSupplySelection();
+  content.querySelector('[name="qty_'+key+'"]').focus();
+}
+function removeSupplySeller(target){
+  if(busy)return;
+  const row=target.closest("[data-supply-row]");
+  if(!row||!row.matches(".supply-split"))return;
+  supplyDraft.rows.delete(row.dataset.supplyKey);row.remove();refreshSupplySelection();
+}
 function refreshSupplySelection(){
   const wrapper=content.querySelector(".supply-select");
-  if(!wrapper)return;
-  let sum=0,count=0,priced=true;
+  if(!wrapper||!supplyDraft)return;
+  let sum=0,count=0,priced=true,over=false;
+  const totals=new Map(),selected=new Set();
   const rows=[...wrapper.querySelectorAll("[data-supply-row]")];
   for(const row of rows){
-    const check=row.querySelector("[data-supply-check]"),q=row.querySelector("[data-supply-qty]"),p=row.querySelector("[data-supply-price]");
-    q.disabled=p.disabled=!check.checked;
+    const id=Number(row.dataset.supplyLine),check=row.querySelector("[data-supply-check]"),q=row.querySelector("[data-supply-qty]"),p=row.querySelector("[data-supply-price]");
+    for(const input of row.querySelectorAll("[data-supply-qty],[data-supply-price],[data-supply-supplier],[data-supply-reference]"))input.disabled=!check.checked;
     row.classList.toggle("selected",check.checked);
     const valid=check.checked&&q.value!==""&&p.value!==""&&q.validity.valid&&p.validity.valid;
     const cents=valid?(BigInt(Math.round(Number(q.value)*1000))*BigInt(Math.round(Number(p.value)*100))+500n)/1000n:null;
     const total=cents!==null&&cents<=10000000000000n?Number(cents):null;
     row.querySelector("[data-supply-total]").textContent=money(total);
-    if(check.checked){count++;if(total==null)priced=false;else sum+=total;}
+    if(check.checked){
+      count++;selected.add(id);
+      if(total==null)priced=false;else sum+=total;
+      totals.set(id,(totals.get(id)||0)+Math.round((Number(q.value)||0)*1000));
+    }
   }
-  const all=wrapper.querySelector("[data-supply-all]");
-  all.checked=count===rows.length;
-  all.indeterminate=count>0&&count<rows.length;
-  wrapper.querySelector("[data-supply-count]").textContent=count+" material seçilib";
-  wrapper.querySelector("[data-supply-sum]").textContent=priced?money(sum):"Qiymətləri daxil edin";
+  for(const row of rows){
+    const id=Number(row.dataset.supplyLine),maximum=toOrder(supplyDraft.lines.get(id)),amount=totals.get(id)||0,excess=amount>maximum;
+    over=over||excess;row.classList.toggle("supply-excess",excess);
+    const progress=row.querySelector("[data-supply-progress]");
+    if(progress)progress.textContent=excess?"Artıq: "+n(amount-maximum):selected.has(id)?"Seçilib: "+n(amount)+" / "+n(maximum):"";
+  }
+  for(const all of wrapper.querySelectorAll("[data-supply-all],[data-supply-mobile-all]")){
+    all.checked=count===rows.length;
+    all.indeterminate=count>0&&count<rows.length;
+  }
+  wrapper.querySelector("[data-supply-count]").textContent=selected.size+" material · "+count+" alış sətri";
+  wrapper.querySelector("[data-supply-sum]").textContent=over?"Alınmalı miqdarı yoxlayın":priced?money(sum):"Miqdar və qiymətləri daxil edin";
 }
 function receiveBatchForm(batch){
   const orders=(state.purchase_orders||[]).filter(o=>o.batch_id===batch&&canReceivePurchase(o));
   if(!orders.length){toast("Qəbul gözləyən material yoxdur.");return;}
   openModal("Materialları qəbul et · "+batchCode(batch),'<div class="notice">'+esc(orders[0].project_name+" · "+code(orders[0].request_id))+' — yalnız faktiki gələn miqdarı yazın. Gəlməyən material üçün 0 qeyd edin.</div>'+
-    orders.map(o=>field(o.material_name+" · "+o.unit+" (maks. "+n(o.quantity-o.received)+")","receive_"+o.id,"number","0",true,'min="0" max="'+(o.quantity-o.received)/1000+'" step="0.001"')).join("")+
+    orders.map(o=>field(o.material_name+(o.supplier?" · "+o.supplier:"")+(o.reference?" · "+o.reference:"")+" · "+purchaseCode(o.id)+" · "+o.unit+" (maks. "+n(o.quantity-o.received)+")","receive_"+o.id,"number","0",true,'min="0" max="'+(o.quantity-o.received)/1000+'" step="0.001"')).join("")+
     field("Təhvil sənədinin nömrəsi (istəyə görə)","reference","text","",false)+textArea(),async v=>{
       const lines=orders.map(o=>({purchase_id:o.id,quantity:v["receive_"+o.id]})).filter(l=>Number(l.quantity)>0);
       if(!lines.length)throw new Error("Faktiki qəbul edilmiş miqdarı daxil edin.");
@@ -888,8 +950,8 @@ content.addEventListener("change",e=>{
       if(checked)qty.focus();
     }
   }
-  if(e.target.matches("[data-supply-all]"))for(const check of content.querySelectorAll("[data-supply-check]"))check.checked=e.target.checked;
-  if(e.target.matches("[data-supply-check],[data-supply-all]"))refreshSupplySelection();
+  if(e.target.matches("[data-supply-all],[data-supply-mobile-all]"))for(const check of content.querySelectorAll("[data-supply-check]"))check.checked=e.target.checked;
+  if(e.target.matches("[data-supply-check],[data-supply-all],[data-supply-mobile-all]"))refreshSupplySelection();
 });
 content.addEventListener("input",e=>{
   if(e.target.matches("[data-request-search]")){
@@ -905,6 +967,10 @@ content.addEventListener("keydown",e=>{
   if(e.key==="Enter"&&e.target.matches("[data-request-search]"))e.preventDefault();
 });
 content.addEventListener("click",e=>{
+  const supplierAdd=e.target.closest("button[data-supply-add]");
+  if(supplierAdd){addSupplySeller(Number(supplierAdd.dataset.supplyAdd));return;}
+  const supplierRemove=e.target.closest("button[data-supply-remove]");
+  if(supplierRemove){removeSupplySeller(supplierRemove);return;}
   const categoryToggle=e.target.closest("button[data-category-toggle]");
   if(categoryToggle){toggleMaterialCategory(categoryToggle);return;}
   const target=e.target.closest("button[data-request-page],button[data-request-view]");

@@ -815,22 +815,30 @@ def execute(db,user, body):
         pid=req["project_id"]
         plan=procurement_progress(db,project_coverage(db,pid),pid)
         original={r["id"]:r for r in db.execute("SELECT * FROM request_lines WHERE request_id=?",(req["id"],))}
-        batch=db.execute("INSERT INTO purchase_batches(request_id,created_by,created_at) VALUES(?,?,?)",
-                         (req["id"],user["id"],now())).lastrowid
-        seen=set()
-        orders=[]
+        # Several purchase rows may reference the same original requisition line.
+        # Validate the combined quantity, not each vendor's quantity in isolation.
+        totals={}
+        allocations=[]
         for item in lines:
             if not isinstance(item,dict):
                 raise DomainError("Material sətiri düzgün deyil.")
             lid=ident(item.get("line_id"))
-            if lid not in original or lid in seen:
+            if lid not in original:
                 raise DomainError("Tələbnamə materialı düzgün seçilməyib.")
-            seen.add(lid)
             amount=qty(item.get("quantity"))
-            if amount>plan[lid]["to_order"]:
-                raise DomainError("Alınmalı miqdar dəyişib və ya seçilən miqdar artıqdır. Tələbnaməni yeniləyin.",409)
+            totals[lid]=totals.get(lid,0)+amount
+            if totals[lid]>plan[lid]["to_order"]:
+                raise DomainError("Bir material üçün bütün satıcıların cəmi alınmalı miqdarı keçə bilməz. Tələbnaməni yeniləyin.",409)
+            # Explicit line values take precedence; keep legacy single-vendor clients working.
             data={**body,"unit_price":item.get("unit_price")}
-            orders.append(create_purchase(db,user,data,pid,original[lid]["material_id"],amount,lid,batch,send_now))
+            for key in ("supplier","reference"):
+                if key in item:
+                    data[key]=item[key]
+            allocations.append((lid,amount,data))
+        batch=db.execute("INSERT INTO purchase_batches(request_id,created_by,created_at) VALUES(?,?,?)",
+                         (req["id"],user["id"],now())).lastrowid
+        orders=[create_purchase(db,user,data,pid,original[lid]["material_id"],amount,lid,batch,send_now)
+                for lid,amount,data in allocations]
         audit(db,user,action,batch)
         return {"batch_id":batch,"order_ids":orders}
     if action=="purchase.dispatch":

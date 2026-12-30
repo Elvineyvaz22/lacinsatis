@@ -308,6 +308,60 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(progress()[b]["to_order"],60000)
         self.assertEqual(len(self.current(manager)["purchase_orders"]),3)
 
+    def test_multi_vendor_allocations_are_independent_and_total_is_validated(self):
+        from server import dispatch_export, request_export
+        from openpyxl import load_workbook
+        manager=self.new_user("warehouse_manager")
+        buyer=self.new_user("procurement")
+        rid=self.request(100,user=manager)
+        line=self.request_state(rid)["lines"][0]["id"]
+        def reply(lines,**kw):
+            return self.do("request.supply",user=buyer,request_id=rid,lines=lines,**kw)
+        def allocation(q,seller,price="2.50",ref="INV"):
+            return {"line_id":line,"quantity":q,"unit_price":price,"supplier":seller,"reference":ref}
+        with self.assertRaises(store.DomainError) as exc:
+            reply([allocation(60,"A"),allocation(50,"B")])
+        self.assertEqual(exc.exception.status,409)
+        self.assertEqual(self.current()["purchase_orders"],[])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM purchase_batches").fetchone()[0],0)
+        with self.assertRaises(store.DomainError):
+            reply([allocation(30,"A"),allocation(10,"X"*161)])
+        self.assertEqual(self.current()["purchase_orders"],[])
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM purchase_batches").fetchone()[0],0)
+        items=[allocation(5,f"Satıcı {i}",str(i+1),f"INV-{i}") for i in range(10)]
+        batch=reply(items,supplier="Old supplier",reference="Old invoice")
+        self.assertEqual(len(batch["order_ids"]),10)
+        orders={o["id"]:o for o in self.current(manager)["purchase_orders"]}
+        self.assertEqual({o["batch_id"] for o in orders.values()},{batch["batch_id"]})
+        for i,oid in enumerate(batch["order_ids"]):
+            o=orders[oid]
+            self.assertEqual((o["supplier"],o["reference"],o["quantity"],o["total_price"]),
+                             (f"Satıcı {i}",f"INV-{i}",5000,(i+1)*500))
+        progress=self.request_state(rid)["lines"][0]["procurement"]
+        self.assertEqual((progress["sent"],progress["in_transit"],progress["to_order"]),(50000,50000,50000))
+        for user in (buyer,manager):
+            wb=load_workbook(BytesIO(dispatch_export(self.db,user,"batch",batch["batch_id"])),data_only=True)
+            ws=wb.active
+            self.assertEqual({(ws.cell(r,12).value,ws.cell(r,14).value) for r in range(5,15)},
+                             {(f"Satıcı {i}",f"INV-{i}") for i in range(10)})
+            self.assertEqual(ws["G15"].value,275)
+            wb.close()
+        # Only the two delivered vendor allocations are received.
+        a,b=batch["order_ids"][:2]
+        self.do("purchase.receive_batch",user=manager,batch_id=batch["batch_id"],lines=[
+            {"purchase_id":a,"quantity":5},{"purchase_id":b,"quantity":2}])
+        self.assertEqual(store.balance(self.db,self.a,self.m),7000)
+        l=self.request_state(rid)["lines"][0]
+        self.assertEqual((l["quantity"],l["procurement"]["received"],l["procurement"]["in_transit"],l["procurement"]["to_order"]),(100000,7000,43000,50000))
+        # New reply can still dispatch remaining 50; legacy clients remain compatible.
+        next_batch=reply([{"line_id":line,"quantity":50,"unit_price":"1"}],supplier="Legacy",reference="OLD")
+        order=store.exists(self.db,"purchase_orders",next_batch["order_ids"][0])
+        self.assertEqual((order["supplier"],order["reference"]),("Legacy","OLD"))
+        wb=load_workbook(BytesIO(request_export(self.db,buyer,rid)),data_only=True)
+        self.assertEqual(wb["Tələbnamə"]["F2"].value,100)
+        self.assertEqual(wb["Tələbnamə"]["J2"].value,100)
+        wb.close()
+
     def test_procurement_reserves_incoming_once_across_requests(self):
         self.receipt(10)
         first=self.request(80)

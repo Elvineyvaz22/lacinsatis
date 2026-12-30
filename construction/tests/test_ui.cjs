@@ -291,6 +291,14 @@ assert.doesNotMatch(els["#app"].innerHTML,/purchase.receive.batch:1|purchase.rec
 run('supplyForm(state.requests[0])');
 assert.match(els["#modal-content"].innerHTML,/type="checkbox" name="choose_1"/);
 assert.match(els["#modal-content"].innerHTML,/name="price_1"/);
+assert.match(els["#modal-content"].innerHTML,/name="supplier_1"/);
+assert.match(els["#modal-content"].innerHTML,/name="reference_1"/);
+assert.match(els["#modal-content"].innerHTML,/data-supply-add="1"/);
+assert.match(els["#modal-content"].innerHTML,/Satıcı əlavə et/);
+assert.doesNotMatch(els["#modal-content"].innerHTML,/name="supplier" /);
+run('supplyDraft.rows.set("1_s1",1)');
+assert.throws(()=>run('supplyAllocations(supplyDraft,{choose_1:"on",qty_1:"30",price_1:"1",choose_1_s1:"on",qty_1_s1:"15",price_1_s1:"2"})'),/cəmi miqdar/);
+assert.match(run('supplyRow(supplyDraft.lines.get(1),"1_s1",true,"10")'),/data-supply-remove/);
 assert.match(els["#modal-content"].innerHTML,/max="40" step="0.001" value="40" disabled required/);
 assert.match(els["#modal-content"].innerHTML,/Anbar müdirinə göndər/);
 assert.match(els["#modal-content"].innerHTML,/Vahid qiyməti \(AZN\)/);
@@ -315,15 +323,15 @@ ctx.fetch=async (path,options)=>{
   payload=JSON.parse(options.body);
   return {ok:true,json:async()=>({id:99,batch_id:99,order_ids:[99]})};
 };
-run('state.user.role="procurement";supplyForm(state.requests[0])');
-Promise.resolve(run('modalSubmit({choose_1:"on",qty_1:"25",price_1:"3.75",send_status:"shipped",supplier:"Test",expected_date:"2027-01-05",reference:"INV",note:"Partial shipment"})')).then(()=>{
+run('state.user.role="procurement";supplyForm(state.requests[0]);supplyDraft.rows.set("1_s1",1)');
+Promise.resolve(run('modalSubmit({choose_1:"on",qty_1:"25",price_1:"3.75",supplier_1:"Test",reference_1:"INV-A",choose_1_s1:"on",qty_1_s1:"10",price_1_s1:"4.50",supplier_1_s1:"Other",reference_1_s1:"INV-B",send_status:"shipped",expected_date:"2027-01-05",note:"Partial shipment"})')).then(()=>{
   assert.equal(payload.action,"request.supply");
   assert.equal(payload.request_id,1);
   assert.equal(payload.send_now,true);
   assert.equal(run("documentView.kind"),"batch");
   assert.equal(run("documentView.id"),99);
   assert.equal(run("section"),"document");
-  assert.deepEqual(payload.lines,[{line_id:1,quantity:"25",unit_price:"3.75"}]);
+  assert.deepEqual(payload.lines,[{line_id:1,quantity:"25",unit_price:"3.75",supplier:"Test",reference:"INV-A"},{line_id:1,quantity:"10",unit_price:"4.50",supplier:"Other",reference:"INV-B"}]);
   run('state.user.role="warehouse_manager";stockLocation=1;requestForm();requestSelect(1,true);requestDraft.selected.set(1,"12.5");requestDraft.query="MAT-003";requestSelect(3,true);requestDraft.selected.set(3,"5")');
   return run('modalSubmit({project_id:"1",note:"Two materials"})');
 }).then(()=>{

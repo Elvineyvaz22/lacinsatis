@@ -58,10 +58,16 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
   amma faktiki qalıq yalnız qəbul zamanı artır.
 - Təchizatçı tələbnaməni açır, "Material seç və göndər" düyməsi ilə alınan
   materialları işarələyir, hər sətirdə göndərilən miqdarı və AZN ilə vahid
-  qiymətini (2 onluq rəqəm) daxil edir. Bir cavabda bir neçə material seçilə
-  bilər. Alınıb yola salınan material "Yoldadır", hələ alınması sifariş edilən
-  material "Sifariş edilib" kimi görünür. Gözlənilən tarix, satıcı və sənəd
-  seçmə məlumatlardır. Qiymət və cəmi sifariş məbləği saxlanılır; ödəniş uçotu deyil.
+  qiymətini (2 onluq rəqəm), satıcı adını və faktura nömrəsini ayrıca daxil
+  edir. Əvvəlki satıcı adları təklif kimi göstərilir; yenisini yazmaq olar.
+  “Satıcı əlavə et” ilə eyni material müxtəlif satıcılar arasında bölünür.
+  Bütün satıcılar üzrə bir materialın cəmi alınmalı miqdarı keçə bilməz.
+  Hər alış sətri ayrıca qiymət və faktura ilə bir TG göndərişinə bağlanır;
+  anbar müdiri qəbulda satıcını və TS nömrəsini görür.
+  Bir cavabda maksimum 200 alış sətri seçilə bilər. Alınıb yola salınan
+  material "Yoldadır", hələ alınması sifariş edilən material "Sifariş edilib"
+  kimi görünür. Gözlənilən tarix, satıcı və faktura seçimlidir.
+  Qiymət və cəmi sifariş məbləği saxlanılır; ödəniş uçotu deyil.
 - Hər cavab ilkin tələbnaməyə bağlı ayrıca TG nömrəli qrupa yazılır. Anbar
   müdiri eyni tələbnamədə tələb, faktiki qalıq, sifarişdə, cəmi göndərilib,
   yolda, qəbul edilib və alınmalı miqdarları görür. Qalan tələb avtomatik açıq
