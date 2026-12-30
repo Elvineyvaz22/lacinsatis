@@ -393,8 +393,7 @@ def contractor_pdf(db,user,issue_id):
     signatures.setStyle(TableStyle([("TOPPADDING",(0,0),(-1,-1),8),("VALIGN",(0,0),(-1,-1),"TOP")]))
     story=[para("ANBAR  /  Tikinti layihələri",small),Spacer(1,6),para("Podratçıya material təhvili",heading),Spacer(1,12),
         meta_table,Spacer(1,16),para("Verilmiş materiallar",bold),Spacer(1,6),material_table,Spacer(1,12),
-        para("Qeyd: "+(issue["note"] or "—")),Spacer(1,9),
-        para("Təhvil miqdarı ilkin sənədə, qaytarılan və xalis miqdar isə PDF çıxarılan andakı vəziyyətə aiddir.",small),
+        para("Qeyd: "+(issue["note"] or "—")),
         Spacer(1,15),KeepTogether([signatures])]
     def footer(canvas,doc):
         canvas.setStrokeColor(line);canvas.line(42,35,A4[0]-42,35)
