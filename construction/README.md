@@ -86,13 +86,13 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
   Hər qismən göndəriş ayrı TG nömrəsi alır. Sənədə yalnız yola salınan
   sətirlər daxil olur; sifarişdəki, göndərilməmiş mallar daxil edilmir.
   Tələbnaməsiz və ayrıca yola salınan sifarişlər TS sənədi ilə açılır.
-  PDF brauzerin çap pəncərəsində saxlanılır; sənəd faktiki qəbul deyil.
+  PDF birbaşa yüklənir və ya brauzerin çap pəncərəsində saxlanılır; sənəd faktiki qəbul deyil.
 - Satınalmalar / Gözlənilən mallar bölməsində “Satınalma hesabatı” düyməsi var.
   Layihə, kateqoriya, material adı/kodu, dəqiq material, status və tarixə görə
   filtr tətbiq olunur (göndəriş tarixi, göndərilməyibsə sifariş tarixi; Bakı
   vaxtı). Material üzrə cəmi və sifariş tarixçəsi yalnız seçilmiş sətirlərdən
-  hesablanır. Çap / PDF brauzerin çap pəncərəsini açır; Excel ixracı eyni
-  seçilmiş sifarişləri saxlayır. Müxtəlif ölçü vahidləri birləşdirilmir.
+  hesablanır. PDF və Excel eyni seçilmiş sifarişləri birbaşa yükləyir;
+  çap düyməsi də mövcuddur. PDF maksimum 5000 sifariş sətrini əhatə edir. Müxtəlif ölçü vahidləri birləşdirilmir.
   Ləğv olunmuş sifarişlərin qəbul edilməmiş hissəsi məbləğə daxil edilmir.
 - Satınalma sifarişi bir layihəyə bağlıdır. Anbar müdiri faktiki gələn materialı
   həmin layihəyə mədaxil edir. Başqa layihədə olan stok avtomatik sayılmır.
@@ -129,11 +129,11 @@ Yeni hesablar üçün yalnız üç rol mövcuddur:
   yaratmaq/ləğv etmək, yola salmaq və Excel ixracı; layihə qalıqları və
   material kataloqu yalnız baxış üçündür. Faktiki mədaxili anbar müdiri qeyd edir.
 
-Anbar müdürünün sol menyusunda beş əsas bölmə var:
-İcmal, Materiallar, Layihələr, Tələbnamələr və Podratçılar.
+Anbar müdirinin sol menyusunda altı əsas bölmə var:
+İcmal, Materiallar, Layihələr, Tələbnamələr, Satınalmalar və Podratçılar.
 Layihələr bölməsində Qalıqlar, Transferlər və Hərəkətlər alt bölmələri,
-Tələbnamələr bölməsində isə Gözlənilən mallar alt bölməsi yerləşir.
-Satınalma üzrə faktiki tam/qismən mədaxil Gözlənilən mallar bölməsindən
+Satınalmalar bölməsində isə Satınalma hesabatı alt bölməsi yerləşir.
+Satınalma üzrə faktiki tam/qismən mədaxil Satınalmalar bölməsindən
 həyata keçirilir ("Materialları qəbul et" düyməsi). Satınalma yaratmaq və ləğv etmək yalnız Super Admin və
 Təchizatçıya aiddir. Layihələri yalnız Super Admin yaradır. Mövcud layihələr,
 istifadəçilər və material tarixçələri dəyişdirilmir.

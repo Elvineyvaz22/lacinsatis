@@ -145,8 +145,8 @@ def request_export(db,user,request_id):
     wb.close()
     return output.getvalue()
 
-def dispatch_export(db,user,kind,document_id):
-    """Export only dispatched lines of a single procurement response or order."""
+def dispatch_orders(db,user,kind,document_id):
+    """Authorize and select dispatched lines of a single procurement response or order."""
     store.require(user,store.SUPPLY_VISIBLE)
     did=store.ident(document_id)
     if kind not in {"batch","order"}:
@@ -155,6 +155,10 @@ def dispatch_export(db,user,kind,document_id):
     orders=[o for o in store.state(db,user)["purchase_orders"] if o[field]==did and o["dispatched_at"]]
     if not orders:
         raise store.DomainError("Göndəriş tapılmadı.",404)
+    return did,orders
+
+def dispatch_export(db,user,kind,document_id):
+    did,orders=dispatch_orders(db,user,kind,document_id)
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -223,11 +227,11 @@ def dispatch_export(db,user,kind,document_id):
     return output.getvalue()
 
 
-def purchase_report_export(db,user,order_ids):
-    """Export exactly the authorized order rows selected in the report."""
+def purchase_report_orders(db,user,order_ids,limit=50000):
+    """Select exactly the authorized order rows requested for the report."""
     store.require(user,store.SUPPLY_VISIBLE)
-    if not isinstance(order_ids,list) or not 1<=len(order_ids)<=50000:
-        raise store.DomainError("Hesabat üçün 1–50000 sifariş sətri seçin.")
+    if not isinstance(order_ids,list) or not 1<=len(order_ids)<=limit:
+        raise store.DomainError(f"Hesabat üçün 1–{limit} sifariş sətri seçin.")
     ids=[store.ident(value) for value in order_ids]
     if len(set(ids))!=len(ids):
         raise store.DomainError("Təkrarlanan sifariş sətri.")
@@ -235,7 +239,10 @@ def purchase_report_export(db,user,order_ids):
     available={o["id"]:o for o in data["purchase_orders"]}
     if any(i not in available for i in ids):
         raise store.DomainError("Sifariş tapılmadı və ya hesabat yenilənməlidir.",404)
-    orders=[available[i] for i in ids]
+    return [available[i] for i in ids]
+
+def purchase_report_export(db,user,order_ids):
+    orders=purchase_report_orders(db,user,order_ids)
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -314,6 +321,15 @@ def purchase_report_export(db,user,order_ids):
 
 PDF_FONT_LOCK = threading.Lock()
 
+def register_pdf_fonts():
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    font_dir=Path("/usr/share/fonts/truetype/dejavu")
+    with PDF_FONT_LOCK:
+        for name,file in (("WarehouseSans","DejaVuSans.ttf"),("WarehouseSansBold","DejaVuSans-Bold.ttf")):
+            if name not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(TTFont(name,str(font_dir/file)))
+
 def contractor_pdf(db,user,issue_id):
     """Return a printable handover record without altering stock or issue history."""
     store.require(user,store.OPERATORS | {"director"})
@@ -332,15 +348,8 @@ def contractor_pdf(db,user,issue_id):
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
     from reportlab.lib.styles import ParagraphStyle
-    from reportlab.pdfbase import pdfmetrics
-    from reportlab.pdfbase.ttfonts import TTFont
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, LongTable, TableStyle, KeepTogether
-    # DejaVu Sans contains Azerbaijani characters (including Ə and ə).
-    font_dir=Path("/usr/share/fonts/truetype/dejavu")
-    with PDF_FONT_LOCK:
-        for name,file in (("WarehouseSans","DejaVuSans.ttf"),("WarehouseSansBold","DejaVuSans-Bold.ttf")):
-            if name not in pdfmetrics.getRegisteredFontNames():
-                pdfmetrics.registerFont(TTFont(name,str(font_dir/file)))
+    register_pdf_fonts()
     navy=colors.HexColor("#132a3a")
     teal=colors.HexColor("#007b72")
     muted=colors.HexColor("#526475")
@@ -402,6 +411,126 @@ def contractor_pdf(db,user,issue_id):
         canvas.drawRightString(A4[0]-42,22,f"Səhifə {doc.page}")
     doc.build(story,onFirstPage=footer,onLaterPages=footer)
     return output.getvalue()
+
+def pdf_quantity(value):
+    whole,part=divmod(value,1000)
+    return str(whole)+((",%03d"%part).rstrip("0") if part else "")
+
+def pdf_money(value):
+    if value is None:
+        return "—"
+    whole,part=divmod(value,100)
+    return f"{whole},{part:02d}"
+
+def pdf_date(value):
+    from datetime import datetime, timezone, timedelta
+    if not value:
+        return "—"
+    return datetime.fromisoformat(value.replace("Z","+00:00")).astimezone(timezone(timedelta(hours=4))).strftime("%d.%m.%Y %H:%M")
+
+def pdf_order_status(o):
+    return {"ordered":"Yoldadır" if o["dispatched_at"] else "Sifariş edilib","partial":"Qismən qəbul",
+            "completed":"Tam qəbul","cancelled":"Ləğv edilib"}[o["status"]]
+
+def render_purchase_pdf(title,doc_code,meta,sections):
+    """Landscape A4 export with repeatable table headings and embedded Azerbaijani font."""
+    from xml.sax.saxutils import escape
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4,landscape
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, LongTable, TableStyle
+    register_pdf_fonts()
+    navy,teal,muted,line,fill=map(colors.HexColor,("#132a3a","#007b72","#526475","#d6e1e9","#f0f5f8"))
+    output=io.BytesIO()
+    size=landscape(A4)
+    doc=SimpleDocTemplate(output,pagesize=size,leftMargin=30,rightMargin=30,topMargin=32,bottomMargin=40,title=title,author="Anbar")
+    width=doc.width-12
+    regular=ParagraphStyle("purchase-data",fontName="WarehouseSans",fontSize=8,leading=11,textColor=navy,splitLongWords=True)
+    bold=ParagraphStyle("purchase-bold",parent=regular,fontName="WarehouseSansBold",fontSize=10,leading=14,keepWithNext=True)
+    small=ParagraphStyle("purchase-small",parent=regular,textColor=muted)
+    heading=ParagraphStyle("purchase-heading",parent=bold,fontSize=19,leading=25,textColor=teal)
+    header=ParagraphStyle("purchase-header",parent=regular,fontName="WarehouseSansBold",textColor=colors.white)
+    def para(value,style=regular):
+        value=str(value if value not in (None,"") else "—")
+        safe=escape("".join(ch if ch.isprintable() or ch=="\n" else " " for ch in value))
+        return Paragraph(safe.replace("\n","<br/>"),style)
+    story=[para("ANBAR / Tikinti layihələri",small),Spacer(1,5),para(title,heading),Spacer(1,8)]
+    for label,value in meta:
+        story.append(para(f"{label}: {value}",regular))
+    story.append(Spacer(1,12))
+    for label,headers,weights,rows in sections:
+        story.append(para(label,bold))
+        story.append(Spacer(1,5))
+        cells=[[para(h,header) for h in headers]]+[[para(v) for v in row] for row in rows]
+        table=LongTable(cells,colWidths=[width*w/sum(weights) for w in weights],repeatRows=1,splitInRow=1,hAlign="LEFT")
+        table.setStyle(TableStyle([("BACKGROUND",(0,0),(-1,0),navy),("VALIGN",(0,0),(-1,-1),"TOP"),
+            ("ROWBACKGROUNDS",(0,1),(-1,-1),[colors.white,fill]),("TOPPADDING",(0,0),(-1,-1),5),
+            ("BOTTOMPADDING",(0,0),(-1,-1),5),("LINEBELOW",(0,1),(-1,-1),.4,line)]))
+        story.extend([table,Spacer(1,12)])
+    def footer(canvas,doc):
+        canvas.setStrokeColor(line);canvas.line(36,30,size[0]-36,30)
+        canvas.setFont("WarehouseSans",8);canvas.setFillColor(muted)
+        canvas.drawString(36,17,doc_code+" / Anbar")
+        canvas.drawRightString(size[0]-36,17,f"Səhifə {doc.page}")
+    doc.build(story,onFirstPage=footer,onLaterPages=footer)
+    return output.getvalue()
+
+def dispatch_pdf(db,user,kind,document_id):
+    did,orders=dispatch_orders(db,user,kind,document_id)
+    doc_code=f"{'TG' if kind=='batch' else 'TS'}-{did:05d}"
+    first=orders[0]
+    total=sum(o["total_price"] or 0 for o in orders)
+    missing=sum(o["total_price"] is None for o in orders)
+    meta=[("Sənəd nömrəsi",doc_code),("Layihə",first["project_name"] or "Köhnə sifariş"),
+          ("Tələbnamə",f"TL-{first['request_id']:05d}" if first["request_id"] else "Tələbnaməsiz alış"),
+          ("Göndərən",", ".join(dict.fromkeys(o["dispatcher"] or o["creator"] for o in orders))),
+          ("Göndəriş tarixi (Bakı)",", ".join(dict.fromkeys(pdf_date(o["dispatched_at"]) for o in orders))),
+          ("Məlum məbləğ (AZN)" if missing else "Cəmi məbləğ (AZN)",pdf_money(total)+(f" · {missing} qiymətsiz sətir" if missing else ""))]
+    rows=[]
+    for o in orders:
+        rows.append([f"TS-{o['id']:05d}",o["material_name"]+"\n"+o["code"],o["unit"],
+            "\n".join(filter(None,[o["supplier"],o["reference"]])) or "—",pdf_quantity(o["quantity"]),
+            pdf_quantity(o["received"]),pdf_money(o["unit_price"]),pdf_money(o["total_price"]),
+            pdf_order_status(o),o["expected_date"] or "—",o["note"] or "—"])
+    sections=[("Göndərilən materiallar",["Sifariş","Material / kod","Vahid","Satıcı / faktura","Göndərilib","Qəbul",
+        "Vahid qiyməti (AZN)","Cəmi (AZN)","Status","Gözlənilir","Qeyd"],[8,18,6,13,10,7,8,9,10,9,9],rows)]
+    return render_purchase_pdf("Material göndəriş sənədi",doc_code,meta,sections)
+
+def purchase_report_pdf(db,user,order_ids):
+    orders=purchase_report_orders(db,user,order_ids,limit=5000)
+    groups={}
+    details=[]
+    total=unknown=0
+    for o in orders:
+        cancelled=o["status"]=="cancelled"
+        sent=o["quantity"] if o["dispatched_at"] else o["received"]
+        transit=0 if cancelled else max(sent-o["received"],0)
+        cancelled_left=o["quantity"]-o["received"] if cancelled else 0
+        cost=(0 if not o["received"] else o["received_price"]) if cancelled else o["total_price"]
+        g=groups.setdefault(o["material_id"],{"name":o["material_name"],"code":o["code"],"unit":o["unit"],"values":[0]*5,"cost":0,"unknown":0})
+        amounts=[o["quantity"],sent,o["received"],transit,cancelled_left]
+        g["values"]=[a+b for a,b in zip(g["values"],amounts)]
+        if cost is None:
+            g["unknown"]+=1
+            unknown+=1
+        else:
+            g["cost"]+=cost
+            total+=cost
+        details.append([f"TS-{o['id']:05d}"+(f"\nTL-{o['request_id']:05d}" if o["request_id"] else "")+"\n"+pdf_date(o["dispatched_at"] or o["created_at"]),
+            o["project_name"] or "Köhnə sifariş",o["material_name"]+"\n"+o["code"]+" · "+o["unit"],
+            "\n".join(filter(None,[o["dispatcher"] or o["creator"],o["supplier"],o["reference"]])) or "—",
+            *(pdf_quantity(v) for v in amounts[:4]),pdf_money(o["unit_price"]),pdf_money(cost),pdf_order_status(o)])
+    summary=[[g["name"]+"\n"+g["code"],g["unit"],*(pdf_quantity(v) for v in g["values"]),
+        pdf_money(g["cost"]),str(g["unknown"])] for g in sorted(groups.values(),key=lambda g:g["name"].casefold())]
+    meta=[("Hazırlanıb (Bakı)",pdf_date(store.now())),("Sifariş sətri",len(orders)),
+          ("Layihələr",", ".join(sorted({o["project_name"] or "Köhnə sifariş" for o in orders}))),
+          ("Məlum məbləğ (AZN)" if unknown else "Cəmi məbləğ (AZN)",pdf_money(total)+(f" · {unknown} qiymətsiz sətir" if unknown else ""))]
+    sections=[("Material üzrə cəmi",["Material / kod","Vahid","Sifariş edilib","Göndərilib","Qəbul edilib","Yoldadır",
+        "Ləğv edilən qalıq","Məbləğ (AZN)","Qiymətsiz sətir"],[25,8,10,10,10,10,12,12,9],summary),
+        ("Satınalma tarixçəsi",["Sifariş / tarix","Layihə","Material / kod / vahid","Göndərən / satıcı / faktura",
+        "Sifariş","Göndərilib","Qəbul","Yolda","Vahid qiyməti (AZN)","Məbləğ (AZN)","Status"],
+        [12,12,18,15,7,10,7,7,9,10,10],details)]
+    return render_purchase_pdf("Satınalma və göndəriş hesabatı","Satınalma hesabatı",meta,sections)
 
 class Handler(BaseHTTPRequestHandler):
     server_version="Anbar/0.1"
@@ -477,6 +606,29 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_payload(exc.status,{"error":str(exc)})
             except Exception:
                 self.log_error("Contractor PDF export failed")
+                self.send_payload(500,{"error":"PDF ixracı zamanı xəta baş verdi."})
+            finally:
+                db.close()
+            return
+        if path=="/api/dispatch-pdf":
+            db=store.connect(DB_PATH)
+            try:
+                user=store.authenticate(db,self.token())
+                if not user:
+                    raise store.DomainError("Daxil olun.",401)
+                query=parse_qs(urlsplit(self.path).query,keep_blank_values=True)
+                if set(query) not in ({"batch_id"},{"order_id"}) or any(len(v)!=1 for v in query.values()):
+                    raise store.DomainError("Bir göndəriş sənədi seçin.")
+                kind="batch" if "batch_id" in query else "order"
+                did=store.ident(query[f"{kind}_id"][0])
+                db.execute("BEGIN")
+                content=dispatch_pdf(db,user,kind,did)
+                db.commit()
+                self.send_payload(200,content,"application/pdf",attachment=f"{'TG' if kind=='batch' else 'TS'}-{did:05d}.pdf")
+            except store.DomainError as exc:
+                self.send_payload(exc.status,{"error":str(exc)})
+            except Exception:
+                self.log_error("Dispatch PDF export failed")
                 self.send_payload(500,{"error":"PDF ixracı zamanı xəta baş verdi."})
             finally:
                 db.close()
@@ -570,6 +722,17 @@ class Handler(BaseHTTPRequestHandler):
             elif path=="/api/action":
                 result=store.atomic(db,lambda:store.execute(db,user,body))
                 self.send_payload(200,result)
+            elif path=="/api/purchase-report-pdf":
+                db.execute("BEGIN")
+                try:
+                    content=purchase_report_pdf(db,user,body.get("order_ids"))
+                except store.DomainError:
+                    raise
+                except Exception:
+                    self.log_error("Purchase report PDF export failed")
+                    raise store.DomainError("PDF ixracı zamanı xəta baş verdi.",500)
+                db.commit()
+                self.send_payload(200,content,"application/pdf",attachment="satinalma-hesabati.pdf")
             elif path=="/api/purchase-report-export":
                 db.execute("BEGIN")
                 content=purchase_report_export(db,user,body.get("order_ids"))
