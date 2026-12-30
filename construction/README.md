@@ -71,6 +71,14 @@ yoxlaması konfiqurasiya edilməlidir. Docker volume məlumatı saxlayır.
   Təhvil sənədinin nömrəsi və qeyd məcburi deyil. Qəbul edən istifadəçi və
   qəbul tarixi avtomatik tarixçəyə yazılır.
   Tələbnamə və ona bağlı satınalmalar Excel (.xlsx) formatında ixrac oluna bilər.
+  “Çap et / PDF” düyməsi ilkin tələb miqdarı və cari təchizat vəziyyəti olan
+  ayrıca çap görünüşü açır. Təchizatçı göndərişi təsdiqlədikdə TG nömrəli
+  sənəd avtomatik açılır, Excel və çap/PDF mümkündür. Anbar müdiri eyni sənədi
+  tələbnamənin göndəriş tarixçəsindən və gözlənilən mallardan aça bilər.
+  Hər qismən göndəriş ayrı TG nömrəsi alır. Sənədə yalnız yola salınan
+  sətirlər daxil olur; sifarişdəki, göndərilməmiş mallar daxil edilmir.
+  Tələbnaməsiz və ayrıca yola salınan sifarişlər TS sənədi ilə açılır.
+  PDF brauzerin çap pəncərəsində saxlanılır; sənəd faktiki qəbul deyil.
 - Satınalmalar / Gözlənilən mallar bölməsində “Satınalma hesabatı” düyməsi var.
   Layihə, kateqoriya, material adı/kodu, dəqiq material, status və tarixə görə
   filtr tətbiq olunur (göndəriş tarixi, göndərilməyibsə sifariş tarixi; Bakı

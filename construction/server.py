@@ -135,10 +135,93 @@ def request_export(db,user,request_id):
         for c in (7,8):
             history.cell(history.max_row,c).number_format="0.00"
     finish(history,[16,19,35,12,14,14,21,17,21,26,25,26,17,22,35])
+    meta=wb.create_sheet("Tələbnamə məlumatı")
+    add(meta,["Məlumat","Dəyər"])
+    for field,value in [("Tələbnamə",f"TL-{rid:05d}"),("Layihə",req["project_name"]),("Yaradan",req["creator"]),("Tarix",req["created_at"]),("Qeyd",req["note"])]:
+        add(meta,[field,value])
+    finish(meta,[25,75])
     output=io.BytesIO()
     wb.save(output)
     wb.close()
     return output.getvalue()
+
+def dispatch_export(db,user,kind,document_id):
+    """Export only dispatched lines of a single procurement response or order."""
+    store.require(user,store.SUPPLY_VISIBLE)
+    did=store.ident(document_id)
+    if kind not in {"batch","order"}:
+        raise store.DomainError("Sənəd növü düzgün deyil.")
+    field="batch_id" if kind=="batch" else "id"
+    orders=[o for o in store.state(db,user)["purchase_orders"] if o[field]==did and o["dispatched_at"]]
+    if not orders:
+        raise store.DomainError("Göndəriş tapılmadı.",404)
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+    from datetime import datetime, timezone, timedelta
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    try:
+        baku=ZoneInfo("Asia/Baku")
+    except ZoneInfoNotFoundError:
+        baku=timezone(timedelta(hours=4))
+    def local_date(value):
+        return datetime.fromisoformat(value.replace("Z","+00:00")).astimezone(baku).strftime("%Y-%m-%d %H:%M") if value else ""
+    wb=Workbook()
+    ws=wb.active
+    ws.title="Göndəriş"
+    def add(sheet,values):
+        sheet.append(values)
+        for cell in sheet[sheet.max_row]:
+            if isinstance(cell.value,str):
+                cell.data_type="s"
+    def finish(sheet,widths,header=1,last=None):
+        for cell in sheet[header]:
+            cell.font=Font(bold=True,color="FFFFFF")
+            cell.fill=PatternFill("solid",fgColor="007B72")
+        for i,width in enumerate(widths,1):
+            sheet.column_dimensions[get_column_letter(i)].width=width
+        sheet.freeze_panes=f"A{header+1}"
+        if last:
+            sheet.auto_filter.ref=f"A{header}:{get_column_letter(len(widths))}{last}"
+        sheet.sheet_properties.pageSetUpPr.fitToPage=True
+        sheet.page_setup.orientation="landscape"
+        sheet.page_setup.paperSize=sheet.PAPERSIZE_A4
+        sheet.page_setup.fitToWidth=1
+        sheet.page_setup.fitToHeight=0
+        sheet.print_title_rows=f"1:{header}"
+    doc_code=f"{'TG' if kind=='batch' else 'TS'}-{did:05d}"
+    first=orders[0]
+    add(ws,["Material göndəriş sənədi",doc_code])
+    add(ws,["Layihə",first["project_name"]])
+    add(ws,["Tələbnamə",f"TL-{first['request_id']:05d}" if first["request_id"] else "Tələbnaməsiz alış"])
+    add(ws,["Sifariş","Kod","Material","Vahid","Göndərilib","Vahid qiyməti (AZN)","Cəmi (AZN)","Qəbul","Status","Göndərən","Göndəriş tarixi","Satıcı","Gözlənilir","Sənəd / faktura","Qeyd"])
+    statuses={"ordered":"Yoldadır","partial":"Qismən qəbul edilib","completed":"Tam qəbul edilib","cancelled":"Ləğv edilib"}
+    for o in orders:
+        add(ws,[f"TS-{o['id']:05d}",o["code"],o["material_name"],o["unit"],o["quantity"]/1000,
+                o["unit_price"]/100 if o["unit_price"] is not None else None,
+                o["total_price"]/100 if o["total_price"] is not None else None,o["received"]/1000,
+                statuses[o["status"]],o["dispatcher"] or o["creator"],local_date(o["dispatched_at"]),
+                o["supplier"],o["expected_date"],o["reference"],o["note"]])
+        for c in (6,7):
+            ws.cell(ws.max_row,c).number_format="0.00"
+    last=ws.max_row
+    missing=sum(o["total_price"] is None for o in orders)
+    add(ws,["Məlum məbləğ (AZN)" if missing else "Cəmi məbləğ (AZN)",None,None,None,None,None,sum(o["total_price"] or 0 for o in orders)/100])
+    ws.cell(ws.max_row,7).number_format="0.00"
+    for cell in ws[ws.max_row]:
+        cell.font=Font(bold=True)
+    if missing:
+        add(ws,[f"{missing} sətirdə qiymət yoxdur."])
+    add(ws,["Daxili göndəriş sənədi. Göndərilən miqdar faktiki qəbulu təsdiqləmir."])
+    ws.merge_cells(start_row=ws.max_row,start_column=1,end_row=ws.max_row,end_column=15)
+    ws.merge_cells("B2:O2")
+    ws.merge_cells("B3:O3")
+    finish(ws,[25,17,30,11,16,20,16,14,22,24,22,24,17,23,32],4,last)
+    output=io.BytesIO()
+    wb.save(output)
+    wb.close()
+    return output.getvalue()
+
 
 def purchase_report_export(db,user,order_ids):
     """Export exactly the authorized order rows selected in the report."""
@@ -285,17 +368,27 @@ class Handler(BaseHTTPRequestHandler):
         if path=="/health":
             self.send_payload(200,{"ok":True})
             return
-        if path=="/api/request-export":
+        if path in {"/api/request-export","/api/dispatch-export"}:
             db=store.connect(DB_PATH)
             try:
                 user=store.authenticate(db,self.token())
                 if not user:
                     raise store.DomainError("Daxil olun.",401)
-                rid=store.ident(parse_qs(urlsplit(self.path).query).get("request_id",[None])[0])
+                query=parse_qs(urlsplit(self.path).query)
                 db.execute("BEGIN")
-                content=request_export(db,user,rid)
+                if path=="/api/request-export":
+                    rid=store.ident(query.get("request_id",[None])[0])
+                    content=request_export(db,user,rid)
+                    filename=f"TL-{rid:05d}.xlsx"
+                else:
+                    if set(query) not in ({"batch_id"},{"order_id"}) or any(len(values)!=1 for values in query.values()):
+                        raise store.DomainError("Bir göndəriş sənədi seçin.")
+                    kind="batch" if "batch_id" in query else "order"
+                    did=store.ident(query[f"{kind}_id"][0])
+                    content=dispatch_export(db,user,kind,did)
+                    filename=f"{'TG' if kind=='batch' else 'TS'}-{did:05d}.xlsx"
                 db.commit()
-                self.send_payload(200,content,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",attachment=f"TL-{rid:05d}.xlsx")
+                self.send_payload(200,content,"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",attachment=filename)
             except store.DomainError as exc:
                 self.send_payload(exc.status,{"error":str(exc)})
             except Exception:
